@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { ShieldCheck, Truck, RotateCcw, Headphones, Phone, MapPin, Check } from 'lucide-react';
 import type { BrandSettings, CategoryItem, FooterSettings, NavigationSettings } from '@/types/cms';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
+import { CLEAN_BASE_SITE_CONFIG } from '@/data/defaultConfig';
 
 interface FooterProps {
   brand?: BrandSettings;
@@ -20,10 +20,10 @@ interface FooterProps {
 const PILLAR_ICONS = [Truck, Headphones, ShieldCheck, RotateCcw];
 
 export const Footer: React.FC<FooterProps> = ({
-  brand = DEFAULT_SITE_CONFIG.brand,
-  footer = DEFAULT_SITE_CONFIG.footer,
-  categories = DEFAULT_SITE_CONFIG.categories,
-  navigation = DEFAULT_SITE_CONFIG.navigation,
+  brand = CLEAN_BASE_SITE_CONFIG.brand,
+  footer = CLEAN_BASE_SITE_CONFIG.footer,
+  categories = CLEAN_BASE_SITE_CONFIG.categories,
+  navigation = CLEAN_BASE_SITE_CONFIG.navigation,
   onCategorySelect,
   onOpenColorPicker,
   onOpenCodeModal,
@@ -32,13 +32,10 @@ export const Footer: React.FC<FooterProps> = ({
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
 
-  const pillars =
-    footer.servicePillars.length > 0
-      ? footer.servicePillars
-      : DEFAULT_SITE_CONFIG.footer.servicePillars;
+  const pillars = footer.servicePillars || [];
 
   const footerLinks = (
-    navigation?.footerLinks || DEFAULT_SITE_CONFIG.navigation?.footerLinks || []
+    navigation?.footerLinks || CLEAN_BASE_SITE_CONFIG.navigation?.footerLinks || []
   ).filter((l) => l.visible !== false);
 
   const handleSubscribe = (e: React.FormEvent) => {
@@ -51,22 +48,24 @@ export const Footer: React.FC<FooterProps> = ({
 
   return (
     <footer className="bg-[var(--surface)] border-t border-[var(--hairline)] pt-14 pb-8 text-[var(--ink-muted)]">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pb-12 border-b border-[var(--hairline)]">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
-          {pillars.map((pillar, idx) => {
-            const Icon = PILLAR_ICONS[idx % PILLAR_ICONS.length];
-            return (
-              <div key={idx} className="space-y-2">
-                <Icon className="w-5 h-5 text-[var(--ink)]" />
-                <h4 className="text-xs font-bold text-[var(--ink)]">
-                  {pillar.title}
-                </h4>
-                <p className="text-xs leading-relaxed">{pillar.desc}</p>
-              </div>
-            );
-          })}
+      {pillars.length > 0 && (
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pb-12 border-b border-[var(--hairline)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+            {pillars.map((pillar, idx) => {
+              const Icon = PILLAR_ICONS[idx % PILLAR_ICONS.length];
+              return (
+                <div key={idx} className="space-y-2">
+                  <Icon className="w-5 h-5 text-[var(--ink)]" />
+                  <h4 className="text-xs font-bold text-[var(--ink)]">
+                    {pillar.title}
+                  </h4>
+                  <p className="text-xs leading-relaxed">{pillar.desc}</p>
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-12 gap-8 text-xs">
         <div className="md:col-span-4 space-y-3">
@@ -86,19 +85,25 @@ export const Footer: React.FC<FooterProps> = ({
               </div>
             )}
           </div>
-          <p className="leading-relaxed max-w-sm">{footer.aboutText}</p>
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center gap-2">
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span>{footer.address}</span>
+          {footer.aboutText && <p className="leading-relaxed max-w-sm">{footer.aboutText}</p>}
+          {(footer.address || footer.phone) && (
+            <div className="space-y-1.5 pt-1">
+              {footer.address && (
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>{footer.address}</span>
+                </div>
+              )}
+              {footer.phone && (
+                <div className="flex items-center gap-2">
+                  <Phone className="w-3.5 h-3.5 shrink-0" />
+                  <span dir="ltr" className="tabular-nums">
+                    {footer.phone}
+                  </span>
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <Phone className="w-3.5 h-3.5 shrink-0" />
-              <span dir="ltr" className="tabular-nums">
-                {footer.phone}
-              </span>
-            </div>
-          </div>
+          )}
         </div>
 
         <div className="md:col-span-3 space-y-3">

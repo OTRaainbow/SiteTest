@@ -93,8 +93,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return [...products]
       .map((p) => ({
         product: p,
-        soldQty: soldMap.get(p.id)?.qty ?? (p.isBestseller ? 12 : 4),
-        soldRevenue: soldMap.get(p.id)?.revenue ?? p.price * (p.isBestseller ? 12 : 4),
+        soldQty: soldMap.get(p.id)?.qty ?? 0,
+        soldRevenue: soldMap.get(p.id)?.revenue ?? 0,
       }))
       .sort((a, b) => b.soldRevenue - a.soldRevenue)
       .slice(0, 5);
@@ -320,40 +320,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
 
-          <div className="w-full overflow-x-auto pb-1">
-            <div className="min-w-[460px] h-52 flex items-end gap-2 pt-4">
-              {chartSeries.map((pt, idx) => {
-                const barH = Math.max(8, Math.round((pt.revenue / maxRev) * 140));
-                const visitDot = Math.round((pt.visits / maxVisits) * 130);
-                const isHovered = hoveredIdx === idx;
-                return (
-                  <div
-                    key={pt.date}
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                    className="flex-1 flex flex-col items-center justify-end gap-1.5 h-full group cursor-pointer"
-                  >
-                    <div className="relative w-full flex items-end justify-center h-[145px]">
-                      <div
-                        className={`w-full max-w-[26px] rounded-t-md transition-all ${
-                          isHovered ? 'bg-[var(--accent)]' : 'bg-[var(--ink)]/80'
-                        }`}
-                        style={{ height: `${barH}px` }}
-                        title={`${pt.date}: ${pt.revenue.toLocaleString('fa-IR')} ${currency}`}
-                      />
-                      <span
-                        className="absolute w-2 h-2 rounded-full bg-amber-500 border border-[var(--surface)] pointer-events-none"
-                        style={{ bottom: `${visitDot}px` }}
-                      />
-                    </div>
-                    <span className="text-[10px] font-mono-tech text-[var(--ink-muted)] tabular-nums">
-                      {pt.date.slice(5)}
-                    </span>
-                  </div>
-                );
-              })}
+          {chartSeries.length === 0 ? (
+            <div className="h-52 flex items-center justify-center text-center text-xs text-[var(--ink-muted)] border border-dashed border-[var(--hairline)] rounded-lg">
+              {lang === 'fa'
+                ? 'هنوز آمار ترافیک یا فروشی در پایگاه داده ثبت نشده است.'
+                : 'No traffic or sales statistics recorded yet.'}
             </div>
-          </div>
+          ) : (
+            <div className="w-full overflow-x-auto pb-1">
+              <div className="min-w-[460px] h-52 flex items-end gap-2 pt-4">
+                {chartSeries.map((pt, idx) => {
+                  const barH = Math.max(8, Math.round((pt.revenue / maxRev) * 140));
+                  const visitDot = Math.round((pt.visits / maxVisits) * 130);
+                  const isHovered = hoveredIdx === idx;
+                  return (
+                    <div
+                      key={pt.date}
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx(null)}
+                      className="flex-1 flex flex-col items-center justify-end gap-1.5 h-full group cursor-pointer"
+                    >
+                      <div className="relative w-full flex items-end justify-center h-[145px]">
+                        <div
+                          className={`w-full max-w-[26px] rounded-t-md transition-all ${
+                            isHovered ? 'bg-[var(--accent)]' : 'bg-[var(--ink)]/80'
+                          }`}
+                          style={{ height: `${barH}px` }}
+                          title={`${pt.date}: ${pt.revenue.toLocaleString('fa-IR')} ${currency}`}
+                        />
+                        <span
+                          className="absolute w-2 h-2 rounded-full bg-amber-500 border border-[var(--surface)] pointer-events-none"
+                          style={{ bottom: `${visitDot}px` }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono-tech text-[var(--ink-muted)] tabular-nums">
+                        {pt.date.slice(5)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center gap-5 pt-2 border-t border-[var(--hairline)] text-[11px] text-[var(--ink-muted)]">
             <span className="inline-flex items-center gap-1.5">
@@ -429,24 +437,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
 
-          <div className="divide-y divide-[var(--hairline)]">
-            {bestSellingProducts.map(({ product, soldQty, soldRevenue }) => (
-              <div key={product.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">{product.title}</div>
-                  <div className="text-[11px] text-[var(--ink-muted)] font-mono-tech tabular-nums">
-                    {product.sku} · {lang === 'fa' ? `موجودی: ${product.stockQty ?? 0}` : `Stock: ${product.stockQty ?? 0}`}
+          {bestSellingProducts.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
+              {lang === 'fa' ? 'هنوز محصولی در فروشگاه ثبت نشده است.' : 'No products registered yet.'}
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--hairline)]">
+              {bestSellingProducts.map(({ product, soldQty, soldRevenue }) => (
+                <div key={product.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{product.title}</div>
+                    <div className="text-[11px] text-[var(--ink-muted)] font-mono-tech tabular-nums">
+                      {product.sku} · {lang === 'fa' ? `موجودی: ${product.stockQty ?? 0}` : `Stock: ${product.stockQty ?? 0}`}
+                    </div>
+                  </div>
+                  <div className="text-left shrink-0 tabular-nums font-mono-tech">
+                    <div className="font-bold">{soldRevenue.toLocaleString('fa-IR')}</div>
+                    <div className="text-[11px] text-[var(--ink-muted)]">
+                      {soldQty} {lang === 'fa' ? 'فروش' : 'sold'}
+                    </div>
                   </div>
                 </div>
-                <div className="text-left shrink-0 tabular-nums font-mono-tech">
-                  <div className="font-bold">{soldRevenue.toLocaleString('fa-IR')}</div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    {soldQty} {lang === 'fa' ? 'فروش' : 'sold'}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           {kpis.outOfStock.length > 0 && (
             <div className="pt-3 border-t border-[var(--hairline)] space-y-1.5">
@@ -478,23 +492,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
 
-          <div className="divide-y divide-[var(--hairline)]">
-            {(workspace.orders || []).slice(0, 4).map((ord) => (
-              <div key={ord.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">
-                    <span className="font-mono-tech">{ord.orderNumber}</span> · {ord.customerName}
+          {(workspace.orders || []).length === 0 ? (
+            <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
+              {lang === 'fa' ? 'هنوز سفارشی ثبت نشده است.' : 'No orders recorded yet.'}
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--hairline)]">
+              {(workspace.orders || []).slice(0, 4).map((ord) => (
+                <div key={ord.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">
+                      <span className="font-mono-tech">{ord.orderNumber}</span> · {ord.customerName}
+                    </div>
+                    <div className="text-[11px] text-[var(--ink-muted)]">
+                      {ORDER_STATUS_LABELS[ord.status][lang]} · {ord.paymentMethod}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    {ORDER_STATUS_LABELS[ord.status][lang]} · {ord.paymentMethod}
+                  <div className="font-bold font-mono-tech tabular-nums shrink-0">
+                    {ord.total.toLocaleString('fa-IR')} {currency}
                   </div>
                 </div>
-                <div className="font-bold font-mono-tech tabular-nums shrink-0">
-                  {ord.total.toLocaleString('fa-IR')} {currency}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           {(workspace.auditLogs || []).length > 0 && (
             <div className="pt-3 border-t border-[var(--hairline)] space-y-1.5">

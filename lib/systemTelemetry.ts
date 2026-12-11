@@ -3,6 +3,8 @@ import tls from 'tls';
 import { getSupabaseAdmin, isSupabaseConfigured } from '@/lib/supabaseAdmin';
 import type { SystemHealthSnapshot } from '@/types/admin';
 import { getEnterpriseStore } from '@/lib/enterpriseService';
+import { SUPABASE_TABLE_NAMES } from '@/lib/schemaSql';
+import { getStorageBucketStatus, MEDIA_BUCKET_NAME } from '@/lib/supabaseStorage';
 
 async function checkTlsDaysRemaining(host: string): Promise<{
   status: 'valid' | 'not-https' | 'local';
@@ -63,30 +65,87 @@ export async function collectSystemHealthSnapshot(
   let dbLatencyMs: number | null = null;
   let supabaseConnected = false;
   const tableCounts: Record<string, number> = {};
+  const tableStatus: Record<string, { ready: boolean; count: number }> = {};
+
+  for (const tbl of SUPABASE_TABLE_NAMES) {
+    tableStatus[tbl] = { ready: false, count: 0 };
+  }
+
+  let storageBucketReady = false;
+  let storageBucketName = MEDIA_BUCKET_NAME;
 
   if (supabase) {
     const t0 = Date.now();
-    const { error } = await supabase
-      .from('products')
-      .select('id', { count: 'exact', head: true });
-    if (!error) {
+    const [probeRes, bucketStatus, ...tableChecks] = await Promise.all([
+      supabase.from('products').select('id', { count: 'exact', head: true }),
+      getStorageBucketStatus(),
+      ...SUPABASE_TABLE_NAMES.map(async (tableName) => {
+        const res = await supabase
+          .from(tableName)
+          .select('*', { count: 'exact', head: true });
+        return {
+          tableName,
+          ready: !res.error,
+          count: !res.error ? res.count ?? 0 : 0,
+        };
+      }),
+    ]);
+
+    if (!probeRes.error) {
       dbLatencyMs = Date.now() - t0;
       supabaseConnected = true;
+    }
+
+    storageBucketReady = bucketStatus.ready;
+    storageBucketName = bucketStatus.bucketName;
+
+    for (const check of tableChecks) {
+      tableStatus[check.tableName] = {
+        ready: check.ready,
+        count: check.count,
+      };
+      tableCounts[check.tableName] = check.count;
+      if (check.ready && dbLatencyMs === null) {
+        dbLatencyMs = Date.now() - t0;
+        supabaseConnected = true;
+      }
     }
   }
 
   const store = await getEnterpriseStore();
-  tableCounts.products = store.products.length;
-  tableCounts.orders = store.orders.length;
-  tableCounts.customers = store.customers.length;
-  tableCounts.pages = store.pages.length;
-  tableCounts.blogPosts = store.blogPosts.length;
-  tableCounts.mediaAssets = store.mediaAssets.length;
-  tableCounts.discounts = store.discounts.length;
-  tableCounts.reviews = store.reviews.length;
-  tableCounts.tickets = store.tickets.length;
-  tableCounts.auditLogs = store.auditLogs.length;
-  tableCounts.backups = store.backups.length;
+  tableCounts.products = tableStatus.products.ready
+    ? tableStatus.products.count
+    : store.products.length;
+  tableCounts.orders = tableStatus.orders.ready
+    ? tableStatus.orders.count
+    : store.orders.length;
+  tableCounts.customers = tableStatus.customers.ready
+    ? tableStatus.customers.count
+    : store.customers.length;
+  tableCounts.pages = tableStatus.cms_pages.ready
+    ? tableStatus.cms_pages.count
+    : store.pages.length;
+  tableCounts.blogPosts = tableStatus.blog_posts.ready
+    ? tableStatus.blog_posts.count
+    : store.blogPosts.length;
+  tableCounts.mediaAssets = tableStatus.media_assets.ready
+    ? tableStatus.media_assets.count
+    : store.mediaAssets.length;
+  tableCounts.discounts = tableStatus.discounts.ready
+    ? tableStatus.discounts.count
+    : store.discounts.length;
+  tableCounts.reviews = tableStatus.product_reviews.ready
+    ? tableStatus.product_reviews.count
+    : store.reviews.length;
+  tableCounts.tickets = tableStatus.support_tickets.ready
+    ? tableStatus.support_tickets.count
+    : store.tickets.length;
+  tableCounts.auditLogs = tableStatus.audit_logs.ready
+    ? tableStatus.audit_logs.count
+    : store.auditLogs.length;
+  tableCounts.backups = tableStatus.backups.ready
+    ? tableStatus.backups.count
+    : store.backups.length;
 
   const appUrl =
     process.env.APP_URL?.trim() ||
@@ -125,6 +184,9 @@ export async function collectSystemHealthSnapshot(
     supabaseConfigured,
     supabaseConnected,
     dbLatencyMs,
+    storageBucketReady,
+    storageBucketName,
+    tableStatus,
     tableCounts,
     appUrl,
     sslStatus,
@@ -135,6 +197,6 @@ export async function collectSystemHealthSnapshot(
       database: supabaseConnected ? 'ok' : 'preview',
       auth: 'ok',
     },
-    cacheClearedAt,
+    cacheClearedAt: cacheClearedAt ?? store.cacheClearedAt,
   };
 }

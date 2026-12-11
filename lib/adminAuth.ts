@@ -419,6 +419,28 @@ export async function verifyAdminCredentials(
   };
 }
 
+export async function recordAdminLoginMeta(username: string, ip: string): Promise<void> {
+  const now = new Date().toISOString();
+  const users = getMemoryUsers();
+  const memMatch = users.find((u) => u.username.toLowerCase() === username.toLowerCase());
+  if (memMatch) {
+    memMatch.lastLoginAt = now;
+    memMatch.lastIp = ip;
+  }
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    try {
+      await supabase
+        .from('admin_users')
+        .update({ last_login_at: now, last_ip: ip })
+        .eq('username', username);
+    } catch {
+      // ignore if table not ready yet
+    }
+  }
+}
+
 export async function updateAdminPassword(
   currentPassword: string,
   newPassword: string

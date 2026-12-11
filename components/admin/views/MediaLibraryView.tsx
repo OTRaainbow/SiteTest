@@ -59,48 +59,63 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     const img = new Image();
     const reader = new FileReader();
     reader.onload = () => {
-      img.onload = async () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const targetW = Math.round(img.width * scale);
-        const targetH = Math.round(img.height * scale);
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, targetW, targetH);
-
-        const dataUrl = canvas.toDataURL('image/webp', quality);
-        const approxBytes = Math.round((dataUrl.length * 3) / 4);
-
-        const res = await fetch('/api/admin/media', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            name: file.name.replace(/\.[^.]+$/, '.webp'),
-            folder: uploadFolder,
-            url: dataUrl,
-            altText: file.name.replace(/\.[^.]+$/, ''),
-            mimeType: 'image/webp',
-            sizeBytes: approxBytes,
-            width: targetW,
-            height: targetH,
-          }),
-        });
+      img.onerror = () => {
         setUploading(false);
-        if (!res.ok) {
-          onToast('error', 'خطا در آپلود فایل فشرده‌شده.');
-          return;
+        onToast('error', 'فایل انتخاب‌شده به عنوان تصویر معتبر پردازش نشد.');
+      };
+      img.onload = async () => {
+        try {
+          const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+          const targetW = Math.round(img.width * scale);
+          const targetH = Math.round(img.height * scale);
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, targetW, targetH);
+
+          const dataUrl = canvas.toDataURL('image/webp', quality);
+          const approxBytes = Math.round((dataUrl.length * 3) / 4);
+
+          const res = await fetch('/api/admin/media', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              name: file.name.replace(/\.[^.]+$/, '.webp'),
+              folder: uploadFolder,
+              url: dataUrl,
+              altText: file.name.replace(/\.[^.]+$/, ''),
+              mimeType: 'image/webp',
+              sizeBytes: approxBytes,
+              width: targetW,
+              height: targetH,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (!res.ok) {
+            onToast('error', data.error || 'خطا در آپلود فایل فشرده‌شده.');
+            return;
+          }
+          await onReloadWorkspace();
+          onToast(
+            'success',
+            `تصویر با ابعاد ${targetW}×${targetH} و حجم ${Math.round(approxBytes / 1024)}KB ثبت شد.`
+          );
+        } catch {
+          onToast('error', 'خطا در ارتباط با سرور هنگام آپلود تصویر.');
+        } finally {
+          setUploading(false);
         }
-        await onReloadWorkspace();
-        onToast(
-          'success',
-          `تصویر با ابعاد ${targetW}×${targetH} و حجم ${Math.round(approxBytes / 1024)}KB ثبت شد.`
-        );
       };
       if (typeof reader.result === 'string') img.src = reader.result;
+      else setUploading(false);
+    };
+    reader.onerror = () => {
+      setUploading(false);
+      onToast('error', 'خواندن فایل تصویر ناموفق بود.');
     };
     reader.readAsDataURL(file);
   };

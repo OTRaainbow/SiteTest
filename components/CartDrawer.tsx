@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { Product } from '@/data/products';
 import type { StoreSettingsConfig } from '@/types/admin';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
+import { CLEAN_BASE_SITE_CONFIG } from '@/data/defaultConfig';
 import { ProductVisual } from './ProductVisual';
 
 export interface CartItem {
@@ -39,7 +39,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   isOpen,
   onClose,
   items,
-  storeSettings = DEFAULT_SITE_CONFIG.storeSettings,
+  storeSettings = CLEAN_BASE_SITE_CONFIG.storeSettings,
   suggestedCouponCode,
   onUpdateQuantity,
   onRemoveItem,

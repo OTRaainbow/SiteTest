@@ -7,6 +7,7 @@ import {
   getEnterpriseStore,
 } from '@/lib/enterpriseService';
 import { collectSystemHealthSnapshot } from '@/lib/systemTelemetry';
+import { runDualConnectivityCheck } from '@/lib/dbConnectivity';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,11 +16,12 @@ export async function GET(request: Request) {
     const auth = await requireAdminSession(request);
     if (!auth.ok) return auth.response;
 
-    const [storefront, store, adminUsers, sessions] = await Promise.all([
+    const [storefront, store, adminUsers, sessions, connectivity] = await Promise.all([
       getStorefrontPayload({ includeInactive: true }),
       getEnterpriseStore(),
       listPublicAdminUsers(),
       listActiveSessions(auth.token),
+      runDualConnectivityCheck({ runWriteTest: false, actor: auth.session.username }),
     ]);
 
     const systemHealth = hasPermission(auth.session, 'system')
@@ -44,6 +46,7 @@ export async function GET(request: Request) {
         storefront,
         workspace,
         systemHealth,
+        connectivity,
         user: {
           id: auth.session.adminUserId,
           username: auth.session.username,

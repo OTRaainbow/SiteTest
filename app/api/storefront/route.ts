@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getStorefrontPayload } from '@/lib/storefrontService';
-import { getEnterpriseStore } from '@/lib/enterpriseService';
+import { getEnterpriseStore, recordTrafficHit } from '@/lib/enterpriseService';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,28 +17,18 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const shouldTrack = searchParams.get('track') === '1';
 
+    if (shouldTrack) {
+      await recordTrafficHit({
+        visitsDelta: 1,
+        uniqueDelta: 1,
+        pageViewsDelta: 1,
+      });
+    }
+
     const [payload, enterprise] = await Promise.all([
       getStorefrontPayload(),
       getEnterpriseStore(),
     ]);
-
-    if (shouldTrack) {
-      const todayKey = new Date().toISOString().slice(0, 10);
-      const existing = enterprise.trafficStats.find((t) => t.date === todayKey);
-      if (existing) {
-        existing.visits += 1;
-        existing.pageViews += 1;
-      } else {
-        enterprise.trafficStats.push({
-          date: todayKey,
-          visits: 1,
-          uniqueVisitors: 1,
-          pageViews: 1,
-          ordersCount: 0,
-          revenue: 0,
-        });
-      }
-    }
 
     const publishedPages = enterprise.pages
       .filter((p) => isCurrentlyPublished(p.status, p.scheduledAt))

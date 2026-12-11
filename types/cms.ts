@@ -122,8 +122,11 @@ export interface SiteConfig {
 export interface StorefrontPayload {
   config: SiteConfig;
   products: Product[];
-  source: 'supabase' | 'memory-preview' | 'default';
+  source: 'supabase' | 'error' | 'memory-preview' | 'default';
   supabaseConfigured: boolean;
   tablesReady: boolean;
   needsSeed: boolean;
+  dbConnected: boolean;
+  dbError?: string;
+  checkedAt?: string;
 }

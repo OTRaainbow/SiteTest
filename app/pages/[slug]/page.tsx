@@ -55,6 +55,28 @@ export default async function CmsStaticPage({
 
   const decoded = decodeURIComponent(slug);
   const isPreview = sp?.preview === '1';
+
+  if (!storefront.dbConnected || !store.dbConnected) {
+    return (
+      <div className="min-h-screen bg-[var(--canvas)] text-[var(--ink)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--surface)] border border-red-500/30 rounded-2xl p-8 text-center space-y-4">
+          <h1 className="text-lg font-extrabold text-red-600 dark:text-red-400">
+            خطای اتصال به پایگاه داده
+          </h1>
+          <p className="text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed">
+            {store.dbError || storefront.dbError || 'ارتباط با پایگاه داده برقرار نیست.'}
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center min-h-[40px] px-4 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] text-xs font-semibold"
+          >
+            بازگشت به صفحه اصلی
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   const page = store.pages.find((p) => p.slug === decoded);
 
   if (!page || !isVisiblePage(page.status, page.scheduledAt, isPreview)) {

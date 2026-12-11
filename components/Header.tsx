@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import type { BrandSettings, CategoryItem, NavigationSettings } from '@/types/cms';
 import type { NavMenuItem } from '@/types/admin';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
+import { CLEAN_BASE_SITE_CONFIG } from '@/data/defaultConfig';
 
 interface HeaderProps {
   brand?: BrandSettings;
@@ -44,9 +44,9 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  brand = DEFAULT_SITE_CONFIG.brand,
-  categories = DEFAULT_SITE_CONFIG.categories,
-  navigation = DEFAULT_SITE_CONFIG.navigation,
+  brand = CLEAN_BASE_SITE_CONFIG.brand,
+  categories = CLEAN_BASE_SITE_CONFIG.categories,
+  navigation = CLEAN_BASE_SITE_CONFIG.navigation,
   searchQuery,
   onSearchChange,
   selectedCategory,
@@ -91,7 +91,7 @@ export const Header: React.FC<HeaderProps> = ({
     !hasValidLogo;
 
   const headerLinks = (
-    navigation?.headerLinks || DEFAULT_SITE_CONFIG.navigation?.headerLinks || []
+    navigation?.headerLinks || CLEAN_BASE_SITE_CONFIG.navigation?.headerLinks || []
   ).filter((item) => item.visible !== false);
 
   const handleModalNav = (item: NavMenuItem) => {

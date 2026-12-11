@@ -1,10 +1,10 @@
-import { PRODUCTS as DEFAULT_PRODUCTS } from '@/data/products';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
+import { CLEAN_BASE_SITE_CONFIG } from '@/data/defaultConfig';
 import {
   getSupabaseAdmin,
   isMissingTableError,
   isSupabaseConfigured,
 } from '@/lib/supabaseAdmin';
+import { uploadImageToSupabaseStorage } from '@/lib/supabaseStorage';
 import {
   mapDbRowToProduct,
   mergeWithDefaultSiteConfig,
@@ -18,40 +18,100 @@ declare global {
 }
 
 export function getPreviewConfig(): SiteConfig {
-  if (!globalThis.__molinoPreviewConfig) {
-    globalThis.__molinoPreviewConfig = structuredClone(DEFAULT_SITE_CONFIG);
-  }
-  return globalThis.__molinoPreviewConfig;
+  return structuredClone(CLEAN_BASE_SITE_CONFIG);
 }
 
 export function getPreviewProducts(): Product[] {
-  if (!globalThis.__molinoPreviewProducts) {
-    globalThis.__molinoPreviewProducts = structuredClone(DEFAULT_PRODUCTS);
+  return [];
+}
+
+function withLiveCategoryCounts(config: SiteConfig, products: Product[]): SiteConfig {
+  const counts = new Map<string, number>();
+  for (const prod of products) {
+    counts.set(prod.categorySlug, (counts.get(prod.categorySlug) ?? 0) + 1);
   }
-  return globalThis.__molinoPreviewProducts;
+  return {
+    ...config,
+    categories: config.categories.map((cat) => ({
+      ...cat,
+      count: cat.id === 'all' ? products.length : counts.get(cat.id) ?? 0,
+    })),
+  };
+}
+
+async function maybeOffloadDataUrl(
+  value: string | undefined,
+  folder: string,
+  fileName: string
+): Promise<string | undefined> {
+  if (!value || !value.startsWith('data:image/')) return value;
+  const uploaded = await uploadImageToSupabaseStorage({
+    dataUrl: value,
+    folder,
+    fileName,
+  });
+  return uploaded.url;
+}
+
+async function offloadSiteConfigImages(config: SiteConfig): Promise<SiteConfig> {
+  const cloned = structuredClone(config);
+  cloned.brand.logoUrl =
+    (await maybeOffloadDataUrl(cloned.brand.logoUrl, 'branding', 'brand-logo')) || '';
+  cloned.seo.defaultOgImage =
+    (await maybeOffloadDataUrl(cloned.seo.defaultOgImage, 'branding', 'og-image')) ||
+    cloned.seo.defaultOgImage;
+  cloned.heroes.modernHero.image =
+    (await maybeOffloadDataUrl(cloned.heroes.modernHero.image, 'heroes', 'modern-hero')) ||
+    cloned.heroes.modernHero.image;
+  cloned.heroes.decorativeHero.image =
+    (await maybeOffloadDataUrl(
+      cloned.heroes.decorativeHero.image,
+      'heroes',
+      'decorative-hero'
+    )) || cloned.heroes.decorativeHero.image;
+
+  for (let i = 0; i < cloned.heroes.classicSlides.length; i += 1) {
+    const slide = cloned.heroes.classicSlides[i];
+    slide.image =
+      (await maybeOffloadDataUrl(slide.image, 'heroes', `classic-slide-${i + 1}`)) ||
+      slide.image;
+  }
+
+  for (let i = 0; i < cloned.heroes.bentoItems.length; i += 1) {
+    const bento = cloned.heroes.bentoItems[i];
+    bento.image =
+      (await maybeOffloadDataUrl(bento.image, 'heroes', `bento-${i + 1}`)) ||
+      bento.image;
+  }
+
+  for (let i = 0; i < cloned.heroes.modernHero.quickCategories.length; i += 1) {
+    const qc = cloned.heroes.modernHero.quickCategories[i];
+    qc.image =
+      (await maybeOffloadDataUrl(qc.image, 'heroes', `quick-cat-${i + 1}`)) ||
+      qc.image;
+  }
+
+  return cloned;
 }
 
 export async function getStorefrontPayload(options?: {
   includeInactive?: boolean;
 }): Promise<StorefrontPayload> {
-  const supabaseConfigured = isSupabaseConfigured();
   const supabase = getSupabaseAdmin();
   const includeInactive = Boolean(options?.includeInactive);
+  const checkedAt = new Date().toISOString();
 
   if (!supabase) {
-    const hasMemoryEdits = Boolean(
-      globalThis.__molinoPreviewConfig || globalThis.__molinoPreviewProducts
-    );
-    const allProds = getPreviewProducts();
     return {
-      config: getPreviewConfig(),
-      products: includeInactive
-        ? allProds
-        : allProds.filter((p) => p.isActive !== false),
-      source: hasMemoryEdits ? 'memory-preview' : 'default',
+      config: structuredClone(CLEAN_BASE_SITE_CONFIG),
+      products: [],
+      source: 'error',
       supabaseConfigured: false,
       tablesReady: false,
       needsSeed: false,
+      dbConnected: false,
+      dbError: 'اتصال به پایگاه داده Supabase برقرار نیست (متغیرهای محیطی دیتابیس تنظیم نشده‌اند).',
+      checkedAt,
     };
   }
 
@@ -73,16 +133,16 @@ export async function getStorefrontPayload(options?: {
       isMissingTableError(settingsRes.error) ||
       isMissingTableError(productsRes.error)
     ) {
-      const allProds = getPreviewProducts();
       return {
-        config: getPreviewConfig(),
-        products: includeInactive
-          ? allProds
-          : allProds.filter((p) => p.isActive !== false),
-        source: 'default',
+        config: structuredClone(CLEAN_BASE_SITE_CONFIG),
+        products: [],
+        source: 'error',
         supabaseConfigured: true,
         tablesReady: false,
-        needsSeed: true,
+        needsSeed: false,
+        dbConnected: false,
+        dbError: 'جداول پایگاه داده در Supabase یافت نشدند. لطفاً اسکریپت SQL جداول را اجرا کنید.',
+        checkedAt,
       };
     }
 
@@ -96,36 +156,46 @@ export async function getStorefrontPayload(options?: {
         )
       : [];
 
-    const hasSettingsRow = Boolean(settingsRes.data?.config);
-    const config = hasSettingsRow
-      ? mergeWithDefaultSiteConfig(settingsRes.data?.config)
-      : structuredClone(DEFAULT_SITE_CONFIG);
+    let config: SiteConfig;
+    if (settingsRes.data?.config) {
+      config = mergeWithDefaultSiteConfig(settingsRes.data.config);
+    } else {
+      config = structuredClone(CLEAN_BASE_SITE_CONFIG);
+      await supabase
+        .from('site_settings')
+        .upsert({
+          id: 'primary',
+          config,
+          updated_at: checkedAt,
+        })
+        .then(() => null);
+    }
 
-    const needsSeed = !hasSettingsRow && dbProducts.length === 0;
-    const baseProducts =
-      dbProducts.length > 0 ? dbProducts : structuredClone(DEFAULT_PRODUCTS);
+    const visibleProducts = includeInactive
+      ? dbProducts
+      : dbProducts.filter((p) => p.isActive !== false);
 
     return {
-      config,
-      products: includeInactive
-        ? baseProducts
-        : baseProducts.filter((p) => p.isActive !== false),
-      source: needsSeed ? 'default' : 'supabase',
+      config: withLiveCategoryCounts(config, visibleProducts),
+      products: visibleProducts,
+      source: 'supabase',
       supabaseConfigured: true,
       tablesReady: true,
-      needsSeed,
+      needsSeed: false,
+      dbConnected: true,
+      checkedAt,
     };
   } catch {
-    const allProds = getPreviewProducts();
     return {
-      config: getPreviewConfig(),
-      products: includeInactive
-        ? allProds
-        : allProds.filter((p) => p.isActive !== false),
-      source: 'default',
-      supabaseConfigured: true,
+      config: structuredClone(CLEAN_BASE_SITE_CONFIG),
+      products: [],
+      source: 'error',
+      supabaseConfigured: isSupabaseConfigured(),
       tablesReady: false,
       needsSeed: false,
+      dbConnected: false,
+      dbError: 'برقراری ارتباط با پایگاه داده Supabase ناموفق بود.',
+      checkedAt,
     };
   }
 }
@@ -133,325 +203,280 @@ export async function getStorefrontPayload(options?: {
 export async function saveSiteConfig(config: SiteConfig): Promise<{
   ok: boolean;
   config: SiteConfig;
-  source: 'supabase' | 'memory-preview';
+  source: 'supabase' | 'error';
   error?: string;
 }> {
-  const normalized = mergeWithDefaultSiteConfig(config);
+  let normalized = mergeWithDefaultSiteConfig(config);
   const supabase = getSupabaseAdmin();
 
-  if (supabase) {
-    const { error } = await supabase.from('site_settings').upsert({
-      id: 'primary',
+  if (!supabase) {
+    return {
+      ok: false,
       config: normalized,
-      updated_at: new Date().toISOString(),
-    });
-
-    if (!error) {
-      globalThis.__molinoPreviewConfig = normalized;
-      return { ok: true, config: normalized, source: 'supabase' };
-    }
-
-    if (!isMissingTableError(error)) {
-      return {
-        ok: false,
-        config: normalized,
-        source: 'supabase',
-        error: 'خطا در ذخیره‌سازی تنظیمات در Supabase.',
-      };
-    }
+      source: 'error',
+      error: 'اتصال به پایگاه داده Supabase برقرار نیست؛ امکان ذخیره تنظیمات وجود ندارد.',
+    };
   }
 
-  globalThis.__molinoPreviewConfig = normalized;
-  return { ok: true, config: normalized, source: 'memory-preview' };
+  normalized = await offloadSiteConfigImages(normalized);
+  const { error } = await supabase.from('site_settings').upsert({
+    id: 'primary',
+    config: normalized,
+    updated_at: new Date().toISOString(),
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      config: normalized,
+      source: 'error',
+      error: isMissingTableError(error)
+        ? 'جدول site_settings در پایگاه داده ایجاد نشده است.'
+        : 'خطا در ذخیره‌سازی تنظیمات در پایگاه داده Supabase.',
+    };
+  }
+
+  return { ok: true, config: normalized, source: 'supabase' };
 }
 
 export async function upsertProduct(payload: ValidatedProductPayload): Promise<{
   ok: boolean;
   product?: Product;
-  source: 'supabase' | 'memory-preview';
+  source: 'supabase' | 'error';
   error?: string;
 }> {
   const supabase = getSupabaseAdmin();
 
-  if (supabase) {
-    const dbRow = {
-      title: payload.title,
-      slug: payload.slug ?? null,
-      category: payload.category,
-      category_slug: payload.categorySlug,
-      subcategory: payload.subcategory ?? null,
-      price: payload.price,
-      old_price: payload.oldPrice ?? null,
-      rating: payload.rating,
-      reviews_count: payload.reviewsCount,
-      sku: payload.sku,
-      badge: payload.badge ?? null,
-      image_url: payload.image ?? null,
-      gallery: payload.gallery ?? [],
-      visual_variant: payload.visualVariant,
-      description: payload.description,
-      volume: payload.volume,
-      coverage: payload.coverage,
-      drying_time: payload.dryingTime,
-      finish_type: payload.finishType,
-      colors: payload.colors,
-      tags: payload.tags ?? [],
-      attributes: payload.attributes ?? [],
-      in_stock: payload.inStock,
-      stock_qty: payload.stockQty,
-      low_stock_threshold: payload.lowStockThreshold,
-      is_featured: payload.isFeatured,
-      is_bestseller: payload.isBestseller,
-      is_active: payload.isActive,
-      seo_title: payload.seoTitle ?? null,
-      seo_description: payload.seoDescription ?? null,
-      canonical_url: payload.canonicalUrl ?? null,
-      no_index: payload.noIndex ?? false,
-      updated_at: new Date().toISOString(),
+  if (!supabase) {
+    return {
+      ok: false,
+      source: 'error',
+      error: 'اتصال به پایگاه داده Supabase برقرار نیست؛ محصول در دیتابیس ثبت نشد.',
     };
+  }
 
-    if (payload.id) {
-      const { data, error } = await supabase
-        .from('products')
-        .update(dbRow)
-        .eq('id', payload.id)
-        .select('*')
-        .maybeSingle();
+  const mainImage = await maybeOffloadDataUrl(
+    payload.image,
+    'products',
+    payload.slug || payload.sku || payload.title
+  );
+  const galleryImages: string[] = [];
+  if (Array.isArray(payload.gallery)) {
+    for (let i = 0; i < payload.gallery.length; i += 1) {
+      const uploaded = await maybeOffloadDataUrl(
+        payload.gallery[i],
+        'products',
+        `${payload.slug || payload.sku || 'item'}-gal-${i + 1}`
+      );
+      if (uploaded) galleryImages.push(uploaded);
+    }
+  }
 
-      if (!error && data) {
-        return {
-          ok: true,
-          product: mapDbRowToProduct(data as Record<string, unknown>),
-          source: 'supabase',
-        };
-      }
-      if (!error && !data) {
-        const { data: inserted, error: insertErr } = await supabase
-          .from('products')
-          .insert({ ...dbRow, id: payload.id, sort_order: payload.id })
-          .select('*')
-          .single();
-        if (!insertErr && inserted) {
-          return {
-            ok: true,
-            product: mapDbRowToProduct(inserted as Record<string, unknown>),
-            source: 'supabase',
-          };
-        }
-      }
-      if (error && !isMissingTableError(error)) {
-        return {
-          ok: false,
-          source: 'supabase',
-          error: 'به‌روزرسانی محصول در Supabase با خطا مواجه شد.',
-        };
-      }
-    } else {
-      const { data: inserted, error } = await supabase
+  const dbRow = {
+    title: payload.title,
+    slug: payload.slug ?? null,
+    category: payload.category,
+    category_slug: payload.categorySlug,
+    subcategory: payload.subcategory ?? null,
+    price: payload.price,
+    old_price: payload.oldPrice ?? null,
+    rating: payload.rating,
+    reviews_count: payload.reviewsCount,
+    sku: payload.sku,
+    badge: payload.badge ?? null,
+    image_url: mainImage ?? null,
+    gallery: galleryImages,
+    visual_variant: payload.visualVariant,
+    description: payload.description,
+    volume: payload.volume,
+    coverage: payload.coverage,
+    drying_time: payload.dryingTime,
+    finish_type: payload.finishType,
+    colors: payload.colors,
+    tags: payload.tags ?? [],
+    attributes: payload.attributes ?? [],
+    in_stock: payload.inStock,
+    stock_qty: payload.stockQty,
+    low_stock_threshold: payload.lowStockThreshold,
+    is_featured: payload.isFeatured,
+    is_bestseller: payload.isBestseller,
+    is_active: payload.isActive,
+    seo_title: payload.seoTitle ?? null,
+    seo_description: payload.seoDescription ?? null,
+    canonical_url: payload.canonicalUrl ?? null,
+    no_index: payload.noIndex ?? false,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (payload.id) {
+    const { data, error } = await supabase
+      .from('products')
+      .update(dbRow)
+      .eq('id', payload.id)
+      .select('*')
+      .maybeSingle();
+
+    if (!error && data) {
+      return {
+        ok: true,
+        product: mapDbRowToProduct(data as Record<string, unknown>),
+        source: 'supabase',
+      };
+    }
+    if (!error && !data) {
+      const { data: inserted, error: insertErr } = await supabase
         .from('products')
-        .insert({ ...dbRow, sort_order: 999 })
+        .insert({ ...dbRow, id: payload.id, sort_order: payload.id })
         .select('*')
         .single();
-
-      if (!error && inserted) {
+      if (!insertErr && inserted) {
         return {
           ok: true,
           product: mapDbRowToProduct(inserted as Record<string, unknown>),
           source: 'supabase',
         };
       }
-      if (error && error.code === '23505') {
-        const { data: maxRow } = await supabase
-          .from('products')
-          .select('id')
-          .order('id', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        const nextId = (Number(maxRow?.id) || 0) + 1;
-        const { data: retried, error: retryErr } = await supabase
-          .from('products')
-          .insert({ ...dbRow, id: nextId, sort_order: nextId })
-          .select('*')
-          .single();
-        if (!retryErr && retried) {
-          return {
-            ok: true,
-            product: mapDbRowToProduct(retried as Record<string, unknown>),
-            source: 'supabase',
-          };
-        }
-      }
-      if (error && !isMissingTableError(error)) {
-        return {
-          ok: false,
-          source: 'supabase',
-          error: 'ثبت محصول جدید در Supabase با خطا مواجه شد.',
-        };
-      }
+    }
+    return {
+      ok: false,
+      source: 'error',
+      error: isMissingTableError(error)
+        ? 'جدول products در پایگاه داده ایجاد نشده است.'
+        : 'به‌روزرسانی محصول در Supabase با خطا مواجه شد.',
+    };
+  }
+
+  const { data: inserted, error } = await supabase
+    .from('products')
+    .insert({ ...dbRow, sort_order: 999 })
+    .select('*')
+    .single();
+
+  if (!error && inserted) {
+    return {
+      ok: true,
+      product: mapDbRowToProduct(inserted as Record<string, unknown>),
+      source: 'supabase',
+    };
+  }
+
+  if (error && error.code === '23505') {
+    const { data: maxRow } = await supabase
+      .from('products')
+      .select('id')
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const nextId = (Number(maxRow?.id) || 0) + 1;
+    const { data: retried, error: retryErr } = await supabase
+      .from('products')
+      .insert({ ...dbRow, id: nextId, sort_order: nextId })
+      .select('*')
+      .single();
+    if (!retryErr && retried) {
+      return {
+        ok: true,
+        product: mapDbRowToProduct(retried as Record<string, unknown>),
+        source: 'supabase',
+      };
     }
   }
 
-  const list = getPreviewProducts();
-  if (payload.id) {
-    const idx = list.findIndex((item) => item.id === payload.id);
-    const updated: Product = { ...payload, id: payload.id };
-    if (idx >= 0) {
-      list[idx] = updated;
-    } else {
-      list.push(updated);
-    }
-    return { ok: true, product: updated, source: 'memory-preview' };
-  }
-
-  const nextId =
-    list.reduce((max, item) => (item.id > max ? item.id : max), 0) + 1;
-  const created: Product = { ...payload, id: nextId };
-  list.push(created);
-  return { ok: true, product: created, source: 'memory-preview' };
+  return {
+    ok: false,
+    source: 'error',
+    error: isMissingTableError(error)
+      ? 'جدول products در پایگاه داده ایجاد نشده است.'
+      : 'ثبت محصول جدید در Supabase با خطا مواجه شد.',
+  };
 }
 
 export async function removeProduct(productId: number): Promise<{
   ok: boolean;
-  source: 'supabase' | 'memory-preview';
+  source: 'supabase' | 'error';
   error?: string;
 }> {
   const supabase = getSupabaseAdmin();
 
-  if (supabase) {
-    const { error } = await supabase
-      .from('products')
-      .delete()
-      .eq('id', productId);
-
-    if (!error) {
-      return { ok: true, source: 'supabase' };
-    }
-    if (!isMissingTableError(error)) {
-      return {
-        ok: false,
-        source: 'supabase',
-        error: 'حذف محصول از Supabase ناموفق بود.',
-      };
-    }
+  if (!supabase) {
+    return {
+      ok: false,
+      source: 'error',
+      error: 'اتصال به پایگاه داده Supabase برقرار نیست.',
+    };
   }
 
-  const list = getPreviewProducts();
-  globalThis.__molinoPreviewProducts = list.filter((p) => p.id !== productId);
-  return { ok: true, source: 'memory-preview' };
+  const { error } = await supabase
+    .from('products')
+    .delete()
+    .eq('id', productId);
+
+  if (error) {
+    return {
+      ok: false,
+      source: 'error',
+      error: isMissingTableError(error)
+        ? 'جدول products در پایگاه داده ایجاد نشده است.'
+        : 'حذف محصول از Supabase ناموفق بود.',
+    };
+  }
+
+  return { ok: true, source: 'supabase' };
+}
+
+export async function resetStorefrontToCleanStructure(): Promise<{
+  ok: boolean;
+  source: 'supabase' | 'error';
+  error?: string;
+}> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return {
+      ok: false,
+      source: 'error',
+      error: 'اتصال به پایگاه داده Supabase برقرار نیست.',
+    };
+  }
+
+  const { error: deleteErr } = await supabase
+    .from('products')
+    .delete()
+    .gte('id', 0);
+
+  if (deleteErr) {
+    return {
+      ok: false,
+      source: 'error',
+      error: isMissingTableError(deleteErr)
+        ? 'جداول Supabase هنوز ایجاد نشده‌اند. ابتدا اسکریپت SQL را در Supabase SQL Editor اجرا کنید.'
+        : 'خطا در پاکسازی جدول محصولات در Supabase.',
+    };
+  }
+
+  const cleanConfig = structuredClone(CLEAN_BASE_SITE_CONFIG);
+  const settingsRes = await supabase.from('site_settings').upsert({
+    id: 'primary',
+    config: cleanConfig,
+    updated_at: new Date().toISOString(),
+  });
+
+  if (settingsRes.error) {
+    return {
+      ok: false,
+      source: 'error',
+      error: 'خطا در ذخیره ساختار پایه سایت در جدول site_settings.',
+    };
+  }
+
+  globalThis.__molinoPreviewConfig = undefined;
+  globalThis.__molinoPreviewProducts = undefined;
+  return { ok: true, source: 'supabase' };
 }
 
 export async function seedDefaultStorefront(): Promise<{
   ok: boolean;
-  source: 'supabase' | 'memory-preview';
+  source: 'supabase' | 'error';
   error?: string;
 }> {
-  const supabase = getSupabaseAdmin();
-  const defaultConfig = structuredClone(DEFAULT_SITE_CONFIG);
-  const defaultProducts = structuredClone(DEFAULT_PRODUCTS);
-
-  if (supabase) {
-    const { error: deleteErr } = await supabase
-      .from('products')
-      .delete()
-      .gte('id', 0);
-
-    if (deleteErr) {
-      if (isMissingTableError(deleteErr)) {
-        return {
-          ok: false,
-          source: 'supabase',
-          error:
-            'جداول Supabase هنوز ایجاد نشده‌اند. ابتدا اسکریپت SQL را در Supabase SQL Editor اجرا کنید.',
-        };
-      }
-      return {
-        ok: false,
-        source: 'supabase',
-        error: 'خطا در بازنشانی لیست محصولات Supabase.',
-      };
-    }
-
-    const rows = defaultProducts.map((p, index) => ({
-      title: p.title,
-      slug: p.slug ?? null,
-      category: p.category,
-      category_slug: p.categorySlug,
-      subcategory: p.subcategory ?? null,
-      price: p.price,
-      old_price: p.oldPrice ?? null,
-      rating: p.rating,
-      reviews_count: p.reviewsCount,
-      sku: p.sku,
-      badge: p.badge ?? null,
-      image_url: p.image ?? null,
-      gallery: p.gallery ?? [],
-      visual_variant: p.visualVariant,
-      description: p.description,
-      volume: p.volume,
-      coverage: p.coverage,
-      drying_time: p.dryingTime,
-      finish_type: p.finishType,
-      colors: p.colors,
-      tags: p.tags ?? [],
-      attributes: p.attributes ?? [],
-      in_stock: p.inStock,
-      stock_qty: p.stockQty ?? 25,
-      low_stock_threshold: p.lowStockThreshold ?? 5,
-      is_featured: Boolean(p.isFeatured),
-      is_bestseller: Boolean(p.isBestseller),
-      is_active: p.isActive !== false,
-      seo_title: p.seoTitle ?? null,
-      seo_description: p.seoDescription ?? null,
-      canonical_url: p.canonicalUrl ?? null,
-      no_index: Boolean(p.noIndex),
-      sort_order: index + 1,
-      updated_at: new Date().toISOString(),
-    }));
-
-    const { data: insertedRows, error: insertErr } = await supabase
-      .from('products')
-      .insert(rows)
-      .select('*')
-      .order('sort_order', { ascending: true });
-
-    if (insertErr) {
-      return {
-        ok: false,
-        source: 'supabase',
-        error: 'خطا در ثبت محصولات پیش‌فرض در Supabase.',
-      };
-    }
-
-    const insertedProducts = Array.isArray(insertedRows)
-      ? insertedRows.map((row) =>
-          mapDbRowToProduct(row as Record<string, unknown>)
-        )
-      : defaultProducts;
-
-    if (insertedProducts[0]?.id) {
-      defaultConfig.heroes.featuredProductId = insertedProducts[0].id;
-    }
-
-    const settingsRes = await supabase.from('site_settings').upsert({
-      id: 'primary',
-      config: defaultConfig,
-      updated_at: new Date().toISOString(),
-    });
-
-    if (settingsRes.error) {
-      return {
-        ok: false,
-        source: 'supabase',
-        error: 'خطا در ثبت تنظیمات اولیه در Supabase.',
-      };
-    }
-
-    globalThis.__molinoPreviewConfig = defaultConfig;
-    globalThis.__molinoPreviewProducts = insertedProducts;
-    return { ok: true, source: 'supabase' };
-  }
-
-  globalThis.__molinoPreviewConfig = defaultConfig;
-  globalThis.__molinoPreviewProducts = defaultProducts;
-  return { ok: true, source: 'memory-preview' };
+  return resetStorefrontToCleanStructure();
 }

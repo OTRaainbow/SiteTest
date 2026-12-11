@@ -20,7 +20,7 @@ import { WordPressCodeModal } from '@/components/WordPressCodeModal';
 import { SupportTicketModal } from '@/components/SupportTicketModal';
 import { Footer } from '@/components/Footer';
 import type { Product, StorefrontPayload } from '@/types/cms';
-import { ArrowUpDown, Tag, ArrowLeft, Wrench } from 'lucide-react';
+import { ArrowUpDown, Tag, ArrowLeft, Wrench, DatabaseZap, RefreshCw, PackageOpen } from 'lucide-react';
 
 const subscribeTheme = (callback: () => void) => {
   window.addEventListener('storage', callback);
@@ -45,24 +45,7 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
 }) => {
   const [storeData, setStoreData] = useState<StorefrontPayload>(initialData);
 
-  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
-    const seeded: CartItem[] = [];
-    if (initialData.products[0]) {
-      seeded.push({
-        product: initialData.products[0],
-        quantity: 1,
-        selectedColor: initialData.products[0].colors[0]?.name,
-      });
-    }
-    if (initialData.products[4]) {
-      seeded.push({
-        product: initialData.products[4],
-        quantity: 1,
-        selectedColor: initialData.products[4].colors[0]?.name,
-      });
-    }
-    return seeded;
-  });
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
 
   const refreshStorefront = (trackVisit = false) => {
     fetch(`/api/storefront${trackVisit ? '?track=1' : ''}`, { cache: 'no-store' })
@@ -120,7 +103,7 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
     'default' | 'price-asc' | 'price-desc' | 'rating'
   >('default');
 
-  const [wishlistIds, setWishlistIds] = useState<number[]>([1, 3]);
+  const [wishlistIds, setWishlistIds] = useState<number[]>([]);
 
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [suggestedCoupon, setSuggestedCoupon] = useState<string | undefined>(undefined);
@@ -215,6 +198,74 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
 
   const cartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
 
+  if (!storeData.dbConnected) {
+    return (
+      <div id="top" className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
+        <Header
+          brand={config.brand}
+          categories={config.categories}
+          navigation={config.navigation}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          selectedCategory={selectedCategory}
+          onCategorySelect={(catId) => setSelectedCategory(catId)}
+          cartCount={cartCount}
+          wishlistCount={wishlistIds.length}
+          onOpenCart={() => setIsCartOpen(true)}
+          onOpenCodeModal={() => setIsCodeModalOpen(true)}
+          onOpenColorPicker={() => setIsColorPickerOpen(true)}
+          onOpenAuth={() => setIsAuthOpen(true)}
+          onOpenSupport={() => setIsSupportOpen(true)}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+        />
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-[var(--surface)] border border-red-500/30 rounded-2xl p-8 text-center space-y-5">
+            <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/25 flex items-center justify-center mx-auto text-red-600 dark:text-red-400">
+              <DatabaseZap className="w-6 h-6" />
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-red-600 dark:text-red-400">
+                خطای اتصال به پایگاه داده
+              </p>
+              <h1 className="text-xl font-extrabold">{config.brand.siteName}</h1>
+              <p className="text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed">
+                {storeData.dbError ||
+                  'ارتباط فروشگاه با پایگاه داده برقرار نیست. هیچ داده نمایشی جایگزین نمایش داده نمی‌شود.'}
+              </p>
+            </div>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => refreshStorefront(false)}
+                className="min-h-[42px] px-5 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>تلاش مجدد اتصال</span>
+              </button>
+              <Link
+                href="/admin"
+                className="min-h-[42px] px-5 rounded-lg border border-[var(--hairline)] bg-[var(--pedestal)] font-semibold inline-flex items-center gap-2 hover:bg-[var(--canvas)]"
+              >
+                <span>ورود به پنل مدیریت و بررسی اتصال</span>
+              </Link>
+            </div>
+          </div>
+        </main>
+        <Footer
+          brand={config.brand}
+          footer={config.footer}
+          categories={config.categories}
+          navigation={config.navigation}
+          onCategorySelect={(catId) => setSelectedCategory(catId)}
+          onOpenColorPicker={() => setIsColorPickerOpen(true)}
+          onOpenCodeModal={() => setIsCodeModalOpen(true)}
+          onOpenSupport={() => setIsSupportOpen(true)}
+        />
+      </div>
+    );
+  }
+
   if (config.storeSettings?.maintenanceMode) {
     return (
       <div className="min-h-screen bg-[var(--canvas)] text-[var(--ink)] flex items-center justify-center p-6">
@@ -227,9 +278,11 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
             فروشگاه در حال به‌روزرسانی و انبارگردانی سیستمی است. لطفاً دقایقی دیگر مجدداً مراجعه فرمایید.
           </p>
           <div className="pt-2 flex items-center justify-center gap-3 text-xs">
-            <span dir="ltr" className="font-mono-tech text-[var(--ink-muted)]">
-              {config.brand.contactPhone}
-            </span>
+            {config.brand.contactPhone && (
+              <span dir="ltr" className="font-mono-tech text-[var(--ink-muted)]">
+                {config.brand.contactPhone}
+              </span>
+            )}
             <Link href="/admin" className="text-[var(--accent)] font-semibold hover:underline">
               ورود مدیران
             </Link>
@@ -278,6 +331,7 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
 
           {activeDemo === 1 && (
             <ClassicHomeHero
+              brandName={config.brand.siteName}
               slides={config.heroes.classicSlides}
               categories={config.categories}
               contactPhone={config.brand.contactPhone}
@@ -290,12 +344,14 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
           {activeDemo === 2 && (
             <CategoriesBento
               items={config.heroes.bentoItems}
+              categories={config.categories}
               onCategorySelect={(catId) => setSelectedCategory(catId)}
             />
           )}
 
           {activeDemo === 3 && (
             <ModernBrandHero
+              brandName={config.brand.siteName}
               modernHero={config.heroes.modernHero}
               onCategorySelect={(catId) => setSelectedCategory(catId)}
             />
@@ -303,19 +359,35 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
 
           {activeDemo === 4 && (
             <DecorativeInteriorHero
+              brandName={config.brand.siteName}
               decorativeHero={config.heroes.decorativeHero}
               onCategorySelect={(catId) => setSelectedCategory(catId)}
               onOpenColorPicker={() => setIsColorPickerOpen(true)}
             />
           )}
 
-          {activeDemo === 5 && featuredProduct && (
-            <SingleProductFeatureHero
-              product={featuredProduct}
-              onAddToCart={(p) => handleAddToCart(p)}
-              onQuickView={(p) => setQuickViewProduct(p)}
-            />
-          )}
+          {activeDemo === 5 &&
+            (featuredProduct ? (
+              <SingleProductFeatureHero
+                product={featuredProduct}
+                onAddToCart={(p) => handleAddToCart(p)}
+                onQuickView={(p) => setQuickViewProduct(p)}
+              />
+            ) : (
+              <div className="bg-[var(--surface)] border border-[var(--hairline)] rounded-xl p-10 text-center space-y-3">
+                <PackageOpen className="w-8 h-8 text-[var(--ink-muted)] mx-auto" />
+                <h2 className="text-base font-bold">هنوز محصول ویژه‌ای در پایگاه داده ثبت نشده است</h2>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  محصولات خود را از پنل مدیریت اضافه کنید تا در این بخش نمایش داده شوند.
+                </p>
+                <Link
+                  href="/admin"
+                  className="inline-flex items-center justify-center min-h-[40px] px-4 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] text-xs font-semibold"
+                >
+                  افزودن محصول در پنل مدیریت
+                </Link>
+              </div>
+            ))}
         </section>
 
         {marketing?.activeCampaignEnabled && (
@@ -430,7 +502,23 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
           </div>
 
           <div className="woocommerce">
-            {filteredProducts.length === 0 ? (
+            {products.length === 0 ? (
+              <div className="text-center py-14 px-6 bg-[var(--surface)] border border-[var(--hairline)] rounded-xl space-y-3">
+                <PackageOpen className="w-8 h-8 text-[var(--ink-muted)] mx-auto" />
+                <p className="text-sm font-bold text-[var(--ink)]">
+                  هنوز محصولی در پایگاه داده ثبت نشده است.
+                </p>
+                <p className="text-xs text-[var(--ink-muted)] max-w-md mx-auto leading-relaxed">
+                  اتصال پایگاه داده برقرار است و ساختار پایه آماده است. برای نمایش محصولات، موارد جدید را از پنل مدیریت اضافه کنید.
+                </p>
+                <Link
+                  href="/admin"
+                  className="inline-flex items-center justify-center min-h-[42px] px-5 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] text-xs font-semibold"
+                >
+                  مدیریت و افزودن محصول
+                </Link>
+              </div>
+            ) : filteredProducts.length === 0 ? (
               <div className="text-center py-14 bg-[var(--surface)] border border-[var(--hairline)] rounded-xl space-y-3">
                 <p className="text-sm font-semibold text-[var(--ink)]">
                   محصولی مطابق با فیلتر انتخابی یافت نشد.

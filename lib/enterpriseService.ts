@@ -1,29 +1,17 @@
 import {
-  SEED_AUDIT_LOGS,
-  SEED_BACKUPS,
   SEED_BACKUP_SCHEDULE,
-  SEED_BLOG_POSTS,
   SEED_CRON_JOBS,
-  SEED_CUSTOMERS,
-  SEED_DISCOUNTS,
-  SEED_FAQS,
-  SEED_MEDIA_ASSETS,
-  SEED_ORDERS,
-  SEED_PAGES,
-  SEED_REDIRECTS,
-  SEED_REVIEWS,
-  SEED_REVISIONS,
-  SEED_SYSTEM_LOGS,
-  SEED_TICKETS,
-  SEED_TRAFFIC_STATS,
 } from '@/data/seedEnterprise';
 import { getSupabaseAdmin, isMissingTableError } from '@/lib/supabaseAdmin';
 import {
+  deleteImageFromSupabaseStorage,
+  uploadImageToSupabaseStorage,
+} from '@/lib/supabaseStorage';
+import {
   getPreviewConfig,
-  getPreviewProducts,
   getStorefrontPayload,
+  resetStorefrontToCleanStructure,
   saveSiteConfig,
-  seedDefaultStorefront,
   upsertProduct,
 } from '@/lib/storefrontService';
 import { sanitizeSlug, sanitizeText, validateProductPayload } from '@/lib/validation';
@@ -73,37 +61,368 @@ export interface EnterpriseMemoryState {
   cacheClearedAt?: string;
 }
 
+interface EnterpriseOpsSnapshot {
+  initialized?: boolean;
+  backupSchedule: BackupScheduleConfig;
+  cronJobs: CronJobRecord[];
+  cacheClearedAt?: string;
+}
+
 declare global {
   var __molinoEnterpriseState: EnterpriseMemoryState | undefined;
 }
 
+function getEmptyState(): EnterpriseMemoryState {
+  return {
+    orders: [],
+    customers: [],
+    pages: [],
+    blogPosts: [],
+    faqs: [],
+    mediaAssets: [],
+    discounts: [],
+    redirects: [],
+    reviews: [],
+    tickets: [],
+    auditLogs: [],
+    systemLogs: [],
+    revisions: [],
+    backups: [],
+    backupSchedule: structuredClone(SEED_BACKUP_SCHEDULE),
+    trafficStats: [],
+    cronJobs: structuredClone(SEED_CRON_JOBS),
+  };
+}
+
 function getMemoryState(): EnterpriseMemoryState {
   if (!globalThis.__molinoEnterpriseState) {
-    globalThis.__molinoEnterpriseState = {
-      orders: structuredClone(SEED_ORDERS),
-      customers: structuredClone(SEED_CUSTOMERS),
-      pages: structuredClone(SEED_PAGES),
-      blogPosts: structuredClone(SEED_BLOG_POSTS),
-      faqs: structuredClone(SEED_FAQS),
-      mediaAssets: structuredClone(SEED_MEDIA_ASSETS),
-      discounts: structuredClone(SEED_DISCOUNTS),
-      redirects: structuredClone(SEED_REDIRECTS),
-      reviews: structuredClone(SEED_REVIEWS),
-      tickets: structuredClone(SEED_TICKETS),
-      auditLogs: structuredClone(SEED_AUDIT_LOGS),
-      systemLogs: structuredClone(SEED_SYSTEM_LOGS),
-      revisions: structuredClone(SEED_REVISIONS),
-      backups: structuredClone(SEED_BACKUPS),
-      backupSchedule: structuredClone(SEED_BACKUP_SCHEDULE),
-      trafficStats: structuredClone(SEED_TRAFFIC_STATS),
-      cronJobs: structuredClone(SEED_CRON_JOBS),
-    };
+    globalThis.__molinoEnterpriseState = getEmptyState();
   }
   return globalThis.__molinoEnterpriseState;
 }
 
 function nextNumericId<T extends { id: number }>(list: T[]): number {
   return list.reduce((m, item) => (item.id > m ? item.id : m), 0) + 1;
+}
+
+function mapOrderRow(r: Record<string, unknown>): OrderRecord {
+  return {
+    id: Number(r.id),
+    orderNumber: String(r.order_number),
+    customerId: r.customer_id ? Number(r.customer_id) : undefined,
+    customerName: String(r.customer_name),
+    customerPhone: String(r.customer_phone),
+    customerEmail: r.customer_email ? String(r.customer_email) : undefined,
+    shippingAddress: String(r.shipping_address),
+    postalCode: r.postal_code ? String(r.postal_code) : undefined,
+    status: (r.status as OrderStatus) || 'pending',
+    paymentStatus: (r.payment_status as PaymentStatus) || 'pending',
+    paymentMethod: String(r.payment_method || ''),
+    transactionRef: r.transaction_ref ? String(r.transaction_ref) : undefined,
+    trackingNumber: r.tracking_number ? String(r.tracking_number) : undefined,
+    shippingMethod: r.shipping_method ? String(r.shipping_method) : undefined,
+    items: Array.isArray(r.items) ? (r.items as OrderLineItem[]) : [],
+    subtotal: Number(r.subtotal || 0),
+    discountAmount: Number(r.discount_amount || 0),
+    couponCode: r.coupon_code ? String(r.coupon_code) : undefined,
+    taxAmount: Number(r.tax_amount || 0),
+    shippingCost: Number(r.shipping_cost || 0),
+    total: Number(r.total || 0),
+    refundAmount: r.refund_amount ? Number(r.refund_amount) : undefined,
+    refundReason: r.refund_reason ? String(r.refund_reason) : undefined,
+    internalNotes: r.internal_notes ? String(r.internal_notes) : undefined,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+function mapCustomerRow(r: Record<string, unknown>): CustomerRecord {
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    phone: String(r.phone),
+    email: r.email ? String(r.email) : undefined,
+    city: r.city ? String(r.city) : undefined,
+    address: r.address ? String(r.address) : undefined,
+    group: (r.customer_group as CustomerRecord['group']) || 'regular',
+    status: (r.status as CustomerRecord['status']) || 'active',
+    totalSpent: Number(r.total_spent || 0),
+    ordersCount: Number(r.orders_count || 0),
+    internalNotes: r.internal_notes ? String(r.internal_notes) : undefined,
+    createdAt: String(r.created_at),
+    lastOrderAt: r.last_order_at ? String(r.last_order_at) : undefined,
+  };
+}
+
+function mapPageRow(r: Record<string, unknown>): CmsPageRecord {
+  return {
+    id: Number(r.id),
+    slug: String(r.slug),
+    title: String(r.title),
+    pageType: (r.page_type as CmsPageRecord['pageType']) || 'custom',
+    excerpt: String(r.excerpt || ''),
+    content: String(r.content || ''),
+    status: (r.status as CmsPageRecord['status']) || 'published',
+    scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
+    seoTitle: r.seo_title ? String(r.seo_title) : undefined,
+    seoDescription: r.seo_description ? String(r.seo_description) : undefined,
+    canonicalUrl: r.canonical_url ? String(r.canonical_url) : undefined,
+    noIndex: Boolean(r.no_index),
+    updatedAt: String(r.updated_at),
+    updatedBy: r.updated_by ? String(r.updated_by) : undefined,
+  };
+}
+
+function mapBlogRow(r: Record<string, unknown>): BlogPostRecord {
+  return {
+    id: Number(r.id),
+    slug: String(r.slug),
+    title: String(r.title),
+    category: String(r.category || 'عمومی'),
+    excerpt: String(r.excerpt || ''),
+    content: String(r.content || ''),
+    coverImage: r.cover_image ? String(r.cover_image) : undefined,
+    author: String(r.author || 'تحریریه مولینو'),
+    tags: Array.isArray(r.tags) ? (r.tags as string[]) : [],
+    status: (r.status as BlogPostRecord['status']) || 'published',
+    scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
+    seoTitle: r.seo_title ? String(r.seo_title) : undefined,
+    seoDescription: r.seo_description ? String(r.seo_description) : undefined,
+    readMinutes: Number(r.read_minutes || 4),
+    publishedAt: String(r.published_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+function mapFaqRow(r: Record<string, unknown>): FaqRecord {
+  return {
+    id: Number(r.id),
+    question: String(r.question),
+    answer: String(r.answer),
+    category: String(r.category || 'عمومی'),
+    sortOrder: Number(r.sort_order || 1),
+    isPublished: r.is_published !== false,
+  };
+}
+
+function mapMediaRow(r: Record<string, unknown>): MediaAssetRecord {
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    folder: (r.folder as MediaAssetRecord['folder']) || 'general',
+    url: String(r.url),
+    altText: String(r.alt_text || ''),
+    mimeType: String(r.mime_type || 'image/jpeg'),
+    sizeBytes: Number(r.size_bytes || 0),
+    width: r.width ? Number(r.width) : undefined,
+    height: r.height ? Number(r.height) : undefined,
+    createdAt: String(r.created_at),
+  };
+}
+
+function mapDiscountRow(r: Record<string, unknown>): DiscountCodeRecord {
+  return {
+    id: Number(r.id),
+    code: String(r.code),
+    title: String(r.title),
+    type: (r.discount_type as DiscountCodeRecord['type']) || 'percent',
+    value: Number(r.value || 0),
+    minPurchase: Number(r.min_purchase || 0),
+    maxUses: Number(r.max_uses || 100),
+    usedCount: Number(r.used_count || 0),
+    startDate: String(r.start_date),
+    endDate: String(r.end_date),
+    appliesToCategory: r.applies_to_category ? String(r.applies_to_category) : 'all',
+    appliesToProductIds: Array.isArray(r.applies_to_product_ids)
+      ? (r.applies_to_product_ids as number[])
+      : [],
+    isActive: r.is_active !== false,
+    createdAt: String(r.created_at),
+  };
+}
+
+function mapRedirectRow(r: Record<string, unknown>): SeoRedirectRecord {
+  return {
+    id: Number(r.id),
+    fromPath: String(r.from_path),
+    toPath: String(r.to_path),
+    statusCode: Number(r.status_code) === 302 ? 302 : 301,
+    hits: Number(r.hits || 0),
+    isActive: r.is_active !== false,
+    createdAt: String(r.created_at),
+  };
+}
+
+function mapReviewRow(r: Record<string, unknown>): ProductReviewRecord {
+  return {
+    id: Number(r.id),
+    productId: Number(r.product_id),
+    productTitle: String(r.product_title || ''),
+    authorName: String(r.author_name),
+    rating: Number(r.rating || 5),
+    comment: String(r.comment),
+    adminReply: r.admin_reply ? String(r.admin_reply) : undefined,
+    status: (r.status as ProductReviewRecord['status']) || 'pending',
+    kind: (r.kind as ProductReviewRecord['kind']) || 'review',
+    createdAt: String(r.created_at),
+  };
+}
+
+function mapTicketRow(r: Record<string, unknown>): SupportTicketRecord {
+  return {
+    id: Number(r.id),
+    ticketNumber: String(r.ticket_number),
+    customerName: String(r.customer_name),
+    customerContact: String(r.customer_contact),
+    subject: String(r.subject),
+    category: String(r.category || 'عمومی'),
+    priority: (r.priority as SupportTicketRecord['priority']) || 'normal',
+    status: (r.status as SupportTicketRecord['status']) || 'open',
+    messages: Array.isArray(r.messages) ? (r.messages as SupportTicketRecord['messages']) : [],
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export async function loadEnterpriseOpsState(): Promise<EnterpriseOpsSnapshot> {
+  const mem = getMemoryState();
+  const fallback: EnterpriseOpsSnapshot = {
+    initialized: false,
+    backupSchedule: mem.backupSchedule,
+    cronJobs: mem.cronJobs,
+    cacheClearedAt: mem.cacheClearedAt,
+  };
+
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return fallback;
+
+  try {
+    const { data, error } = await supabase
+      .from('system_settings')
+      .select('value')
+      .eq('key', 'enterprise_ops')
+      .maybeSingle();
+
+    if (error || !data?.value || typeof data.value !== 'object') {
+      return fallback;
+    }
+
+    const val = data.value as Partial<EnterpriseOpsSnapshot>;
+    const merged: EnterpriseOpsSnapshot = {
+      initialized: Boolean(val.initialized),
+      backupSchedule: val.backupSchedule
+        ? { ...SEED_BACKUP_SCHEDULE, ...val.backupSchedule }
+        : mem.backupSchedule,
+      cronJobs:
+        Array.isArray(val.cronJobs) && val.cronJobs.length > 0
+          ? val.cronJobs
+          : mem.cronJobs,
+      cacheClearedAt: val.cacheClearedAt ?? mem.cacheClearedAt,
+    };
+
+    mem.backupSchedule = merged.backupSchedule;
+    mem.cronJobs = merged.cronJobs;
+    mem.cacheClearedAt = merged.cacheClearedAt;
+    return merged;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function saveEnterpriseOpsState(
+  patch: Partial<EnterpriseOpsSnapshot>
+): Promise<EnterpriseOpsSnapshot> {
+  const mem = getMemoryState();
+  const current = await loadEnterpriseOpsState();
+
+  const next: EnterpriseOpsSnapshot = {
+    initialized: patch.initialized ?? current.initialized ?? false,
+    backupSchedule: patch.backupSchedule ?? mem.backupSchedule ?? current.backupSchedule,
+    cronJobs: patch.cronJobs ?? mem.cronJobs ?? current.cronJobs,
+    cacheClearedAt:
+      patch.cacheClearedAt !== undefined
+        ? patch.cacheClearedAt
+        : mem.cacheClearedAt ?? current.cacheClearedAt,
+  };
+
+  mem.backupSchedule = next.backupSchedule;
+  mem.cronJobs = next.cronJobs;
+  mem.cacheClearedAt = next.cacheClearedAt;
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    try {
+      await supabase.from('system_settings').upsert({
+        key: 'enterprise_ops',
+        value: next,
+        updated_at: new Date().toISOString(),
+      });
+    } catch {
+      // ignore if system_settings table has not been migrated yet
+    }
+  }
+
+  return next;
+}
+
+export async function recordTrafficHit(deltas: {
+  visitsDelta?: number;
+  uniqueDelta?: number;
+  pageViewsDelta?: number;
+  ordersDelta?: number;
+  revenueDelta?: number;
+}): Promise<void> {
+  const mem = getMemoryState();
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const vDelta = Math.max(0, Math.round(deltas.visitsDelta || 0));
+  const uDelta = Math.max(0, Math.round(deltas.uniqueDelta || 0));
+  const pvDelta = Math.max(0, Math.round(deltas.pageViewsDelta || 0));
+  const oDelta = Math.max(0, Math.round(deltas.ordersDelta || 0));
+  const rDelta = Math.max(0, Math.round(deltas.revenueDelta || 0));
+
+  const memStat = mem.trafficStats.find((t) => t.date === todayKey);
+  if (memStat) {
+    memStat.visits += vDelta;
+    memStat.uniqueVisitors += uDelta;
+    memStat.pageViews += pvDelta;
+    memStat.ordersCount += oDelta;
+    memStat.revenue += rDelta;
+  } else {
+    mem.trafficStats.push({
+      date: todayKey,
+      visits: vDelta,
+      uniqueVisitors: uDelta,
+      pageViews: pvDelta,
+      ordersCount: oDelta,
+      revenue: rDelta,
+    });
+  }
+
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+
+  try {
+    const { data, error } = await supabase
+      .from('traffic_stats')
+      .select('*')
+      .eq('stat_date', todayKey)
+      .maybeSingle();
+
+    if (error && isMissingTableError(error)) return;
+
+    const nextRow = {
+      stat_date: todayKey,
+      visits: Number(data?.visits || 0) + vDelta,
+      unique_visitors: Number(data?.unique_visitors || 0) + uDelta,
+      page_views: Number(data?.page_views || 0) + pvDelta,
+      orders_count: Number(data?.orders_count || 0) + oDelta,
+      revenue: Number(data?.revenue || 0) + rDelta,
+    };
+
+    await supabase.from('traffic_stats').upsert(nextRow, { onConflict: 'stat_date' });
+  } catch {
+    // non-fatal telemetry failure
+  }
 }
 
 export async function recordAuditLog(entry: {
@@ -201,14 +520,21 @@ export async function recordContentRevision(entry: {
 }
 
 export async function getEnterpriseStore(): Promise<
-  EnterpriseMemoryState & { products: Product[] }
+  EnterpriseMemoryState & { products: Product[]; dbConnected: boolean; dbError?: string }
 > {
-  const mem = getMemoryState();
+  const empty = getEmptyState();
   const storefront = await getStorefrontPayload({ includeInactive: true });
   const supabase = getSupabaseAdmin();
 
   if (!supabase) {
-    return { ...mem, products: storefront.products };
+    return {
+      ...empty,
+      products: [],
+      dbConnected: false,
+      dbError:
+        storefront.dbError ||
+        'اتصال به پایگاه داده Supabase برقرار نیست (متغیرهای محیطی تنظیم نشده‌اند).',
+    };
   }
 
   try {
@@ -228,6 +554,7 @@ export async function getEnterpriseStore(): Promise<
       revHistRes,
       bkpRes,
       trafRes,
+      opsRes,
     ] = await Promise.all([
       supabase.from('orders').select('*').order('created_at', { ascending: false }),
       supabase.from('customers').select('*').order('id', { ascending: true }),
@@ -242,272 +569,128 @@ export async function getEnterpriseStore(): Promise<
       supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(120),
       supabase.from('system_logs').select('*').order('created_at', { ascending: false }).limit(120),
       supabase.from('content_revisions').select('*').order('created_at', { ascending: false }).limit(50),
-      supabase.from('backups').select('id,label,trigger_type,status,size_bytes,tables_included,created_by,error_message,created_at').order('created_at', { ascending: false }),
+      supabase
+        .from('backups')
+        .select('id,label,trigger_type,status,size_bytes,tables_included,created_by,error_message,created_at')
+        .order('created_at', { ascending: false }),
       supabase.from('traffic_stats').select('*').order('stat_date', { ascending: true }),
+      supabase.from('system_settings').select('value').eq('key', 'enterprise_ops').maybeSingle(),
     ]);
 
-    if (isMissingTableError(ordersRes.error)) {
-      return { ...mem, products: storefront.products };
+    if (isMissingTableError(ordersRes.error) || !storefront.dbConnected) {
+      return {
+        ...empty,
+        products: [],
+        dbConnected: false,
+        dbError:
+          storefront.dbError ||
+          'جداول پایگاه داده در Supabase یافت نشدند. لطفاً اسکریپت SQL جداول را اجرا کنید.',
+      };
     }
 
-    const orders: OrderRecord[] =
-      Array.isArray(ordersRes.data) && ordersRes.data.length > 0
-        ? ordersRes.data.map((r) => ({
-            id: Number(r.id),
-            orderNumber: String(r.order_number),
-            customerId: r.customer_id ? Number(r.customer_id) : undefined,
-            customerName: String(r.customer_name),
-            customerPhone: String(r.customer_phone),
-            customerEmail: r.customer_email ? String(r.customer_email) : undefined,
-            shippingAddress: String(r.shipping_address),
-            postalCode: r.postal_code ? String(r.postal_code) : undefined,
-            status: r.status as OrderStatus,
-            paymentStatus: r.payment_status as PaymentStatus,
-            paymentMethod: String(r.payment_method),
-            transactionRef: r.transaction_ref ? String(r.transaction_ref) : undefined,
-            trackingNumber: r.tracking_number ? String(r.tracking_number) : undefined,
-            shippingMethod: r.shipping_method ? String(r.shipping_method) : undefined,
-            items: Array.isArray(r.items) ? (r.items as OrderLineItem[]) : [],
-            subtotal: Number(r.subtotal || 0),
-            discountAmount: Number(r.discount_amount || 0),
-            couponCode: r.coupon_code ? String(r.coupon_code) : undefined,
-            taxAmount: Number(r.tax_amount || 0),
-            shippingCost: Number(r.shipping_cost || 0),
-            total: Number(r.total || 0),
-            refundAmount: r.refund_amount ? Number(r.refund_amount) : undefined,
-            refundReason: r.refund_reason ? String(r.refund_reason) : undefined,
-            internalNotes: r.internal_notes ? String(r.internal_notes) : undefined,
-            createdAt: String(r.created_at),
-            updatedAt: String(r.updated_at),
-          }))
-        : mem.orders;
+    if (ordersRes.error) {
+      return {
+        ...empty,
+        products: [],
+        dbConnected: false,
+        dbError: 'خطا در بازیابی اطلاعات از پایگاه داده Supabase.',
+      };
+    }
 
-    const customers: CustomerRecord[] =
-      Array.isArray(custRes.data) && custRes.data.length > 0
-        ? custRes.data.map((r) => ({
-            id: Number(r.id),
-            name: String(r.name),
-            phone: String(r.phone),
-            email: r.email ? String(r.email) : undefined,
-            city: r.city ? String(r.city) : undefined,
-            address: r.address ? String(r.address) : undefined,
-            group: (r.customer_group as CustomerRecord['group']) || 'regular',
-            status: (r.status as CustomerRecord['status']) || 'active',
-            totalSpent: Number(r.total_spent || 0),
-            ordersCount: Number(r.orders_count || 0),
-            internalNotes: r.internal_notes ? String(r.internal_notes) : undefined,
-            createdAt: String(r.created_at),
-            lastOrderAt: r.last_order_at ? String(r.last_order_at) : undefined,
-          }))
-        : mem.customers;
+    const opsVal =
+      !opsRes.error && opsRes.data?.value && typeof opsRes.data.value === 'object'
+        ? (opsRes.data.value as Partial<EnterpriseOpsSnapshot>)
+        : null;
 
-    const pages: CmsPageRecord[] =
-      Array.isArray(pagesRes.data) && pagesRes.data.length > 0
-        ? pagesRes.data.map((r) => ({
-            id: Number(r.id),
-            slug: String(r.slug),
-            title: String(r.title),
-            pageType: (r.page_type as CmsPageRecord['pageType']) || 'custom',
-            excerpt: String(r.excerpt || ''),
-            content: String(r.content || ''),
-            status: (r.status as CmsPageRecord['status']) || 'published',
-            scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
-            seoTitle: r.seo_title ? String(r.seo_title) : undefined,
-            seoDescription: r.seo_description ? String(r.seo_description) : undefined,
-            canonicalUrl: r.canonical_url ? String(r.canonical_url) : undefined,
-            noIndex: Boolean(r.no_index),
-            updatedAt: String(r.updated_at),
-            updatedBy: r.updated_by ? String(r.updated_by) : undefined,
-          }))
-        : mem.pages;
+    if (!opsRes.error && !opsRes.data) {
+      await saveEnterpriseOpsState({
+        initialized: true,
+        backupSchedule: structuredClone(SEED_BACKUP_SCHEDULE),
+        cronJobs: structuredClone(SEED_CRON_JOBS),
+      }).catch(() => null);
+    }
 
-    const blogPosts: BlogPostRecord[] =
-      Array.isArray(blogRes.data) && blogRes.data.length > 0
-        ? blogRes.data.map((r) => ({
-            id: Number(r.id),
-            slug: String(r.slug),
-            title: String(r.title),
-            category: String(r.category || 'عمومی'),
-            excerpt: String(r.excerpt || ''),
-            content: String(r.content || ''),
-            coverImage: r.cover_image ? String(r.cover_image) : undefined,
-            author: String(r.author || 'تحریریه مولینو'),
-            tags: Array.isArray(r.tags) ? (r.tags as string[]) : [],
-            status: (r.status as BlogPostRecord['status']) || 'published',
-            scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
-            seoTitle: r.seo_title ? String(r.seo_title) : undefined,
-            seoDescription: r.seo_description ? String(r.seo_description) : undefined,
-            readMinutes: Number(r.read_minutes || 4),
-            publishedAt: String(r.published_at),
-            updatedAt: String(r.updated_at),
-          }))
-        : mem.blogPosts;
+    const mapRows = <T,>(
+      res: { data: unknown[] | null; error: unknown },
+      mapper: (row: Record<string, unknown>) => T
+    ): T[] => {
+      if (res.error || !Array.isArray(res.data)) return [];
+      return res.data.map((r) => mapper(r as Record<string, unknown>));
+    };
 
-    const faqs: FaqRecord[] =
-      Array.isArray(faqsRes.data) && faqsRes.data.length > 0
-        ? faqsRes.data.map((r) => ({
-            id: Number(r.id),
-            question: String(r.question),
-            answer: String(r.answer),
-            category: String(r.category || 'عمومی'),
-            sortOrder: Number(r.sort_order || 1),
-            isPublished: r.is_published !== false,
-          }))
-        : mem.faqs;
+    const orders = mapRows(ordersRes, mapOrderRow);
+    const customers = mapRows(custRes, mapCustomerRow);
+    const pages = mapRows(pagesRes, mapPageRow);
+    const blogPosts = mapRows(blogRes, mapBlogRow);
+    const faqs = mapRows(faqsRes, mapFaqRow);
+    const mediaAssets = mapRows(mediaRes, mapMediaRow);
+    const discounts = mapRows(discRes, mapDiscountRow);
+    const redirects = mapRows(redRes, mapRedirectRow);
+    const reviews = mapRows(revRes, mapReviewRow);
+    const tickets = mapRows(tktRes, mapTicketRow);
 
-    const mediaAssets: MediaAssetRecord[] =
-      Array.isArray(mediaRes.data) && mediaRes.data.length > 0
-        ? mediaRes.data.map((r) => ({
-            id: Number(r.id),
-            name: String(r.name),
-            folder: (r.folder as MediaAssetRecord['folder']) || 'general',
-            url: String(r.url),
-            altText: String(r.alt_text || ''),
-            mimeType: String(r.mime_type || 'image/jpeg'),
-            sizeBytes: Number(r.size_bytes || 0),
-            width: r.width ? Number(r.width) : undefined,
-            height: r.height ? Number(r.height) : undefined,
-            createdAt: String(r.created_at),
-          }))
-        : mem.mediaAssets;
+    const auditLogs = mapRows<AuditLogRecord>(auditRes, (r) => ({
+      id: Number(r.id),
+      actorName: String(r.actor_name),
+      actorRole: String(r.actor_role),
+      action: String(r.action),
+      resourceType: String(r.resource_type),
+      resourceId: r.resource_id ? String(r.resource_id) : undefined,
+      summary: String(r.summary),
+      ipAddress: String(r.ip_address),
+      createdAt: String(r.created_at),
+    }));
 
-    const discounts: DiscountCodeRecord[] =
-      Array.isArray(discRes.data) && discRes.data.length > 0
-        ? discRes.data.map((r) => ({
-            id: Number(r.id),
-            code: String(r.code),
-            title: String(r.title),
-            type: (r.discount_type as DiscountCodeRecord['type']) || 'percent',
-            value: Number(r.value || 0),
-            minPurchase: Number(r.min_purchase || 0),
-            maxUses: Number(r.max_uses || 100),
-            usedCount: Number(r.used_count || 0),
-            startDate: String(r.start_date),
-            endDate: String(r.end_date),
-            appliesToCategory: r.applies_to_category ? String(r.applies_to_category) : 'all',
-            appliesToProductIds: Array.isArray(r.applies_to_product_ids)
-              ? (r.applies_to_product_ids as number[])
-              : [],
-            isActive: r.is_active !== false,
-            createdAt: String(r.created_at),
-          }))
-        : mem.discounts;
+    const systemLogs = mapRows<SystemLogRecord>(sysRes, (r) => ({
+      id: Number(r.id),
+      level: (r.level as SystemLogRecord['level']) || 'info',
+      source: (r.source as SystemLogRecord['source']) || 'api',
+      message: String(r.message),
+      details: r.details ? String(r.details) : undefined,
+      createdAt: String(r.created_at),
+    }));
 
-    const redirects: SeoRedirectRecord[] =
-      Array.isArray(redRes.data) && redRes.data.length > 0
-        ? redRes.data.map((r) => ({
-            id: Number(r.id),
-            fromPath: String(r.from_path),
-            toPath: String(r.to_path),
-            statusCode: Number(r.status_code) === 302 ? 302 : 301,
-            hits: Number(r.hits || 0),
-            isActive: r.is_active !== false,
-            createdAt: String(r.created_at),
-          }))
-        : mem.redirects;
+    const revisions = mapRows<ContentRevisionRecord>(revHistRes, (r) => ({
+      id: Number(r.id),
+      entityType: r.entity_type as ContentRevisionRecord['entityType'],
+      entityId: String(r.entity_id),
+      title: String(r.title),
+      snapshot: r.snapshot,
+      actorName: String(r.actor_name),
+      createdAt: String(r.created_at),
+    }));
 
-    const reviews: ProductReviewRecord[] =
-      Array.isArray(revRes.data) && revRes.data.length > 0
-        ? revRes.data.map((r) => ({
-            id: Number(r.id),
-            productId: Number(r.product_id),
-            productTitle: String(r.product_title || ''),
-            authorName: String(r.author_name),
-            rating: Number(r.rating || 5),
-            comment: String(r.comment),
-            adminReply: r.admin_reply ? String(r.admin_reply) : undefined,
-            status: (r.status as ProductReviewRecord['status']) || 'pending',
-            kind: (r.kind as ProductReviewRecord['kind']) || 'review',
-            createdAt: String(r.created_at),
-          }))
-        : mem.reviews;
+    const backups = mapRows<BackupRecord>(bkpRes, (r) => ({
+      id: Number(r.id),
+      label: String(r.label),
+      trigger: (r.trigger_type as BackupRecord['trigger']) || 'manual',
+      status: (r.status as BackupRecord['status']) || 'completed',
+      sizeBytes: Number(r.size_bytes || 0),
+      tablesIncluded: Array.isArray(r.tables_included) ? (r.tables_included as string[]) : [],
+      createdBy: String(r.created_by),
+      errorMessage: r.error_message ? String(r.error_message) : undefined,
+      createdAt: String(r.created_at),
+    }));
 
-    const tickets: SupportTicketRecord[] =
-      Array.isArray(tktRes.data) && tktRes.data.length > 0
-        ? tktRes.data.map((r) => ({
-            id: Number(r.id),
-            ticketNumber: String(r.ticket_number),
-            customerName: String(r.customer_name),
-            customerContact: String(r.customer_contact),
-            subject: String(r.subject),
-            category: String(r.category || 'عمومی'),
-            priority: (r.priority as SupportTicketRecord['priority']) || 'normal',
-            status: (r.status as SupportTicketRecord['status']) || 'open',
-            messages: Array.isArray(r.messages) ? (r.messages as SupportTicketRecord['messages']) : [],
-            createdAt: String(r.created_at),
-            updatedAt: String(r.updated_at),
-          }))
-        : mem.tickets;
+    const trafficStats = mapRows<TrafficStatPoint>(trafRes, (r) => ({
+      date: String(r.stat_date),
+      visits: Number(r.visits || 0),
+      uniqueVisitors: Number(r.unique_visitors || 0),
+      pageViews: Number(r.page_views || 0),
+      ordersCount: Number(r.orders_count || 0),
+      revenue: Number(r.revenue || 0),
+    }));
 
-    const auditLogs: AuditLogRecord[] =
-      Array.isArray(auditRes.data) && auditRes.data.length > 0
-        ? auditRes.data.map((r) => ({
-            id: Number(r.id),
-            actorName: String(r.actor_name),
-            actorRole: String(r.actor_role),
-            action: String(r.action),
-            resourceType: String(r.resource_type),
-            resourceId: r.resource_id ? String(r.resource_id) : undefined,
-            summary: String(r.summary),
-            ipAddress: String(r.ip_address),
-            createdAt: String(r.created_at),
-          }))
-        : mem.auditLogs;
-
-    const systemLogs: SystemLogRecord[] =
-      Array.isArray(sysRes.data) && sysRes.data.length > 0
-        ? sysRes.data.map((r) => ({
-            id: Number(r.id),
-            level: (r.level as SystemLogRecord['level']) || 'info',
-            source: (r.source as SystemLogRecord['source']) || 'api',
-            message: String(r.message),
-            details: r.details ? String(r.details) : undefined,
-            createdAt: String(r.created_at),
-          }))
-        : mem.systemLogs;
-
-    const revisions: ContentRevisionRecord[] =
-      Array.isArray(revHistRes.data) && revHistRes.data.length > 0
-        ? revHistRes.data.map((r) => ({
-            id: Number(r.id),
-            entityType: r.entity_type as ContentRevisionRecord['entityType'],
-            entityId: String(r.entity_id),
-            title: String(r.title),
-            snapshot: r.snapshot,
-            actorName: String(r.actor_name),
-            createdAt: String(r.created_at),
-          }))
-        : mem.revisions;
-
-    const backups: BackupRecord[] =
-      Array.isArray(bkpRes.data) && bkpRes.data.length > 0
-        ? bkpRes.data.map((r) => ({
-            id: Number(r.id),
-            label: String(r.label),
-            trigger: (r.trigger_type as BackupRecord['trigger']) || 'manual',
-            status: (r.status as BackupRecord['status']) || 'completed',
-            sizeBytes: Number(r.size_bytes || 0),
-            tablesIncluded: Array.isArray(r.tables_included) ? (r.tables_included as string[]) : [],
-            createdBy: String(r.created_by),
-            errorMessage: r.error_message ? String(r.error_message) : undefined,
-            createdAt: String(r.created_at),
-          }))
-        : mem.backups;
-
-    const trafficStats: TrafficStatPoint[] =
-      Array.isArray(trafRes.data) && trafRes.data.length > 0
-        ? trafRes.data.map((r) => ({
-            date: String(r.stat_date),
-            visits: Number(r.visits || 0),
-            uniqueVisitors: Number(r.unique_visitors || 0),
-            pageViews: Number(r.page_views || 0),
-            ordersCount: Number(r.orders_count || 0),
-            revenue: Number(r.revenue || 0),
-          }))
-        : mem.trafficStats;
+    const backupSchedule = opsVal?.backupSchedule
+      ? { ...SEED_BACKUP_SCHEDULE, ...opsVal.backupSchedule }
+      : structuredClone(SEED_BACKUP_SCHEDULE);
+    const cronJobs =
+      Array.isArray(opsVal?.cronJobs) && opsVal.cronJobs.length > 0
+        ? opsVal.cronJobs
+        : structuredClone(SEED_CRON_JOBS);
+    const cacheClearedAt = opsVal?.cacheClearedAt;
 
     return {
-      ...mem,
       orders,
       customers,
       pages,
@@ -523,10 +706,19 @@ export async function getEnterpriseStore(): Promise<
       revisions,
       backups,
       trafficStats,
+      backupSchedule,
+      cronJobs,
+      cacheClearedAt,
       products: storefront.products,
+      dbConnected: true,
     };
   } catch {
-    return { ...mem, products: storefront.products };
+    return {
+      ...empty,
+      products: [],
+      dbConnected: false,
+      dbError: 'خطا در اتصال به پایگاه داده Supabase.',
+    };
   }
 }
 
@@ -634,6 +826,13 @@ export async function createStorefrontOrder(input: {
   }
 
   const storefront = await getStorefrontPayload();
+  if (!storefront.dbConnected) {
+    return {
+      ok: false,
+      error: 'ارتباط با پایگاه داده برقرار نیست. لطفاً بعداً تلاش کنید.',
+      status: 503,
+    };
+  }
   const config = storefront.config;
   const products = storefront.products;
 
@@ -693,15 +892,67 @@ export async function createStorefrontOrder(input: {
   const mem = getMemoryState();
   const now = new Date().toISOString();
   const orderId = nextNumericId(mem.orders);
-  const orderNumber = `MLN-1405-${orderId}`;
+  const orderNumber = `MLN-1405-${Date.now().toString().slice(-5)}${Math.floor(10 + Math.random() * 89)}`;
   const isOnlineGateway = Boolean(
     input.paymentMethod && !input.paymentMethod.includes('محل')
   );
 
-  // Upsert customer
+  const supabase = getSupabaseAdmin();
+  let dbCustomerId: number | undefined;
+
+  if (supabase) {
+    try {
+      const { data: dbCust, error: custErr } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('phone', phone)
+        .maybeSingle();
+
+      if (!custErr) {
+        if (dbCust) {
+          if (dbCust.status === 'blocked') {
+            return {
+              ok: false,
+              error: 'این حساب کاربری موقتاً مسدود است. با پشتیبانی تماس بگیرید.',
+              status: 403,
+            };
+          }
+          dbCustomerId = Number(dbCust.id);
+          await supabase
+            .from('customers')
+            .update({
+              total_spent: Number(dbCust.total_spent || 0) + total,
+              orders_count: Number(dbCust.orders_count || 0) + 1,
+              last_order_at: now,
+            })
+            .eq('id', dbCust.id);
+        } else {
+          const { data: insCust } = await supabase
+            .from('customers')
+            .insert({
+              name,
+              phone,
+              email: sanitizeText(input.customerEmail, 120) || null,
+              address,
+              customer_group: 'regular',
+              status: 'active',
+              total_spent: total,
+              orders_count: 1,
+              last_order_at: now,
+            })
+            .select('id')
+            .maybeSingle();
+          if (insCust?.id) dbCustomerId = Number(insCust.id);
+        }
+      }
+    } catch {
+      // ignore if tables missing
+    }
+  }
+
   let customer = mem.customers.find((c) => c.phone === phone);
   if (customer) {
-    if (customer.status === 'blocked') {
+    if (!supabase && customer.status === 'blocked') {
       return {
         ok: false,
         error: 'این حساب کاربری موقتاً مسدود است. با پشتیبانی تماس بگیرید.',
@@ -713,7 +964,7 @@ export async function createStorefrontOrder(input: {
     customer.lastOrderAt = now;
   } else {
     customer = {
-      id: nextNumericId(mem.customers),
+      id: dbCustomerId ?? nextNumericId(mem.customers),
       name,
       phone,
       email: sanitizeText(input.customerEmail, 120) || undefined,
@@ -731,7 +982,7 @@ export async function createStorefrontOrder(input: {
   const newOrder: OrderRecord = {
     id: orderId,
     orderNumber,
-    customerId: customer.id,
+    customerId: dbCustomerId ?? customer.id,
     customerName: name,
     customerPhone: phone,
     customerEmail: sanitizeText(input.customerEmail, 120) || undefined,
@@ -755,14 +1006,12 @@ export async function createStorefrontOrder(input: {
 
   mem.orders.unshift(newOrder);
 
-  // Update coupon usage
   if (validCoupon) {
     validCoupon.usedCount += 1;
   }
 
-  // Deduct stock on products
   for (const line of lineItems) {
-    const prod = getPreviewProducts().find((p) => p.id === line.productId);
+    const prod = products.find((p) => p.id === line.productId);
     if (prod) {
       const nextQty = Math.max(0, (prod.stockQty ?? 25) - line.quantity);
       prod.stockQty = nextQty;
@@ -770,66 +1019,13 @@ export async function createStorefrontOrder(input: {
     }
   }
 
-  // Update today's traffic stats revenue/orders
-  const todayKey = now.slice(0, 10);
-  const todayStat = mem.trafficStats.find((t) => t.date === todayKey);
-  if (todayStat) {
-    todayStat.ordersCount += 1;
-    todayStat.revenue += total;
-  } else {
-    mem.trafficStats.push({
-      date: todayKey,
-      visits: 1,
-      uniqueVisitors: 1,
-      pageViews: 3,
-      ordersCount: 1,
-      revenue: total,
-    });
-  }
-
-  const supabase = getSupabaseAdmin();
   if (supabase) {
     try {
-      const { data: dbCust } = await supabase
-        .from('customers')
-        .select('*')
-        .eq('phone', phone)
-        .maybeSingle();
-
-      let dbCustomerId: number | null = dbCust ? Number(dbCust.id) : null;
-      if (dbCust) {
-        await supabase
-          .from('customers')
-          .update({
-            total_spent: Number(dbCust.total_spent || 0) + total,
-            orders_count: Number(dbCust.orders_count || 0) + 1,
-            last_order_at: now,
-          })
-          .eq('id', dbCust.id);
-      } else {
-        const { data: insCust } = await supabase
-          .from('customers')
-          .insert({
-            name,
-            phone,
-            email: customer.email ?? null,
-            address,
-            customer_group: 'regular',
-            status: 'active',
-            total_spent: total,
-            orders_count: 1,
-            last_order_at: now,
-          })
-          .select('id')
-          .maybeSingle();
-        if (insCust?.id) dbCustomerId = Number(insCust.id);
-      }
-
       const { data: dbOrder, error: orderErr } = await supabase
         .from('orders')
         .insert({
           order_number: orderNumber,
-          customer_id: dbCustomerId,
+          customer_id: dbCustomerId ?? null,
           customer_name: name,
           customer_phone: phone,
           customer_email: newOrder.customerEmail ?? null,
@@ -873,9 +1069,11 @@ export async function createStorefrontOrder(input: {
         }
       }
     } catch {
-      // keep in-memory order
+      // keep fallback memory order
     }
   }
+
+  await recordTrafficHit({ ordersDelta: 1, revenueDelta: total });
 
   await recordSystemLog({
     level: 'info',
@@ -932,10 +1130,29 @@ export async function updateOrderRecord(input: {
     if (input.refundAmount !== undefined) dbPatch.refund_amount = updatedFields.refundAmount;
     if (input.refundReason !== undefined) dbPatch.refund_reason = updatedFields.refundReason;
 
-    await supabase.from('orders').update(dbPatch).eq('id', input.id);
+    const { data, error } = await supabase
+      .from('orders')
+      .update(dbPatch)
+      .eq('id', input.id)
+      .select('*')
+      .maybeSingle();
+
+    if (!error && data) {
+      return mapOrderRow(data as Record<string, unknown>);
+    }
+    if (!error && !data) {
+      return null;
+    }
   }
 
   return idx >= 0 ? mem.orders[idx] : null;
+}
+
+export async function deleteOrderRecord(id: number): Promise<void> {
+  const mem = getMemoryState();
+  mem.orders = mem.orders.filter((o) => o.id !== id);
+  const supabase = getSupabaseAdmin();
+  if (supabase) await supabase.from('orders').delete().eq('id', id);
 }
 
 export async function upsertCustomerRecord(
@@ -946,6 +1163,48 @@ export async function upsertCustomerRecord(
   const supabase = getSupabaseAdmin();
 
   if (input.id) {
+    if (supabase) {
+      const { data: existingRow, error: fetchErr } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('id', input.id)
+        .maybeSingle();
+
+      if (!fetchErr && existingRow) {
+        const dbUpdate = {
+          name: sanitizeText(input.name, 120) || String(existingRow.name),
+          phone: sanitizeText(input.phone, 30) || String(existingRow.phone),
+          email:
+            input.email !== undefined
+              ? sanitizeText(input.email, 120) || null
+              : existingRow.email,
+          city:
+            input.city !== undefined
+              ? sanitizeText(input.city, 60) || null
+              : existingRow.city,
+          address:
+            input.address !== undefined
+              ? sanitizeText(input.address, 300) || null
+              : existingRow.address,
+          customer_group: input.group || String(existingRow.customer_group || 'regular'),
+          status: input.status || String(existingRow.status || 'active'),
+          internal_notes:
+            input.internalNotes !== undefined
+              ? sanitizeText(input.internalNotes, 1000)
+              : String(existingRow.internal_notes || ''),
+        };
+
+        const { data: savedRow } = await supabase
+          .from('customers')
+          .update(dbUpdate)
+          .eq('id', input.id)
+          .select('*')
+          .maybeSingle();
+
+        if (savedRow) return mapCustomerRow(savedRow as Record<string, unknown>);
+      }
+    }
+
     const idx = mem.customers.findIndex((c) => c.id === input.id);
     if (idx >= 0) {
       mem.customers[idx] = {
@@ -962,22 +1221,6 @@ export async function upsertCustomerRecord(
             ? sanitizeText(input.internalNotes, 1000)
             : mem.customers[idx].internalNotes,
       };
-      if (supabase) {
-        const c = mem.customers[idx];
-        await supabase
-          .from('customers')
-          .update({
-            name: c.name,
-            phone: c.phone,
-            email: c.email ?? null,
-            city: c.city ?? null,
-            address: c.address ?? null,
-            customer_group: c.group,
-            status: c.status,
-            internal_notes: c.internalNotes ?? '',
-          })
-          .eq('id', c.id);
-      }
       return mem.customers[idx];
     }
   }
@@ -1011,11 +1254,18 @@ export async function upsertCustomerRecord(
         status: created.status,
         internal_notes: created.internalNotes ?? '',
       })
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
+    if (data) return mapCustomerRow(data as Record<string, unknown>);
   }
   return created;
+}
+
+export async function deleteCustomerRecord(id: number): Promise<void> {
+  const mem = getMemoryState();
+  mem.customers = mem.customers.filter((c) => c.id !== id);
+  const supabase = getSupabaseAdmin();
+  if (supabase) await supabase.from('customers').delete().eq('id', id);
 }
 
 export async function upsertCmsPage(
@@ -1026,6 +1276,73 @@ export async function upsertCmsPage(
   const now = new Date().toISOString();
   const slug = sanitizeSlug(input.slug || input.title, `page-${Date.now().toString().slice(-4)}`);
   const supabase = getSupabaseAdmin();
+
+  if (supabase) {
+    const lookup = input.id
+      ? await supabase.from('cms_pages').select('*').eq('id', input.id).maybeSingle()
+      : await supabase.from('cms_pages').select('*').eq('slug', slug).maybeSingle();
+
+    if (!lookup.error && lookup.data) {
+      const prev = mapPageRow(lookup.data as Record<string, unknown>);
+      await recordContentRevision({
+        entityType: 'page',
+        entityId: prev.slug,
+        title: prev.title,
+        snapshot: prev,
+        actorName,
+      });
+
+      const nextRow = {
+        slug,
+        title: sanitizeText(input.title, 180) || prev.title,
+        page_type: input.pageType || prev.pageType,
+        excerpt: input.excerpt !== undefined ? sanitizeText(input.excerpt, 400) : prev.excerpt,
+        content: input.content !== undefined ? sanitizeText(input.content, 12000) : prev.content,
+        status: input.status || prev.status,
+        scheduled_at: input.scheduledAt ?? null,
+        seo_title: sanitizeText(input.seoTitle, 160) || null,
+        seo_description: sanitizeText(input.seoDescription, 320) || null,
+        canonical_url: sanitizeText(input.canonicalUrl, 240) || null,
+        no_index: Boolean(input.noIndex),
+        updated_at: now,
+        updated_by: actorName,
+      };
+
+      const { data: updated } = await supabase
+        .from('cms_pages')
+        .update(nextRow)
+        .eq('id', prev.id)
+        .select('*')
+        .maybeSingle();
+
+      if (updated) return mapPageRow(updated as Record<string, unknown>);
+    } else if (!lookup.error) {
+      const { data: inserted } = await supabase
+        .from('cms_pages')
+        .upsert(
+          {
+            slug,
+            title: sanitizeText(input.title, 180) || 'صفحه جدید',
+            page_type: input.pageType || 'custom',
+            excerpt: sanitizeText(input.excerpt, 400),
+            content: sanitizeText(input.content, 12000),
+            status: input.status || 'published',
+            scheduled_at: input.scheduledAt ?? null,
+            seo_title: sanitizeText(input.seoTitle, 160) || null,
+            seo_description: sanitizeText(input.seoDescription, 320) || null,
+            canonical_url: sanitizeText(input.canonicalUrl, 240) || null,
+            no_index: Boolean(input.noIndex),
+            updated_at: now,
+            updated_by: actorName,
+          },
+          { onConflict: 'slug' }
+        )
+        .select('*')
+        .maybeSingle();
+
+      if (inserted) return mapPageRow(inserted as Record<string, unknown>);
+    }
+  }
 
   const existingIdx = input.id
     ? mem.pages.findIndex((p) => p.id === input.id)
@@ -1055,30 +1372,7 @@ export async function upsertCmsPage(
       updatedAt: now,
       updatedBy: actorName,
     };
-    const p = mem.pages[existingIdx];
-    if (supabase) {
-      await supabase
-        .from('cms_pages')
-        .upsert(
-          {
-            slug: p.slug,
-            title: p.title,
-            page_type: p.pageType,
-            excerpt: p.excerpt,
-            content: p.content,
-            status: p.status,
-            scheduled_at: p.scheduledAt ?? null,
-            seo_title: p.seoTitle ?? null,
-            seo_description: p.seoDescription ?? null,
-            canonical_url: p.canonicalUrl ?? null,
-            no_index: Boolean(p.noIndex),
-            updated_at: now,
-            updated_by: actorName,
-          },
-          { onConflict: 'slug' }
-        );
-    }
-    return p;
+    return mem.pages[existingIdx];
   }
 
   const created: CmsPageRecord = {
@@ -1098,32 +1392,6 @@ export async function upsertCmsPage(
     updatedBy: actorName,
   };
   mem.pages.push(created);
-
-  if (supabase) {
-    const { data } = await supabase
-      .from('cms_pages')
-      .upsert(
-        {
-          slug: created.slug,
-          title: created.title,
-          page_type: created.pageType,
-          excerpt: created.excerpt,
-          content: created.content,
-          status: created.status,
-          scheduled_at: created.scheduledAt ?? null,
-          seo_title: created.seoTitle ?? null,
-          seo_description: created.seoDescription ?? null,
-          canonical_url: created.canonicalUrl ?? null,
-          no_index: Boolean(created.noIndex),
-          updated_at: now,
-          updated_by: actorName,
-        },
-        { onConflict: 'slug' }
-      )
-      .select('id')
-      .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
-  }
   return created;
 }
 
@@ -1144,6 +1412,91 @@ export async function upsertBlogPost(
   const now = new Date().toISOString();
   const slug = sanitizeSlug(input.slug || input.title, `post-${Date.now().toString().slice(-4)}`);
   const supabase = getSupabaseAdmin();
+
+  let coverImage = sanitizeText(input.coverImage, 1_800_000) || undefined;
+  if (supabase && coverImage && coverImage.startsWith('data:image/')) {
+    const up = await uploadImageToSupabaseStorage({
+      dataUrl: coverImage,
+      folder: 'blog',
+      fileName: slug,
+    });
+    coverImage = up.url;
+  }
+
+  if (supabase) {
+    const lookup = input.id
+      ? await supabase.from('blog_posts').select('*').eq('id', input.id).maybeSingle()
+      : await supabase.from('blog_posts').select('*').eq('slug', slug).maybeSingle();
+
+    if (!lookup.error && lookup.data) {
+      const prev = mapBlogRow(lookup.data as Record<string, unknown>);
+      await recordContentRevision({
+        entityType: 'blog_post',
+        entityId: prev.slug,
+        title: prev.title,
+        snapshot: prev,
+        actorName,
+      });
+
+      const nextRow = {
+        slug,
+        title: sanitizeText(input.title, 180) || prev.title,
+        category: sanitizeText(input.category, 60) || prev.category,
+        excerpt: sanitizeText(input.excerpt, 400),
+        content: sanitizeText(input.content, 15000),
+        cover_image: coverImage ?? prev.coverImage ?? null,
+        author: sanitizeText(input.author, 80) || actorName,
+        tags: Array.isArray(input.tags)
+          ? input.tags.map((t) => sanitizeText(t, 40)).filter(Boolean)
+          : prev.tags,
+        status: input.status || prev.status,
+        scheduled_at: input.scheduledAt ?? null,
+        seo_title: sanitizeText(input.seoTitle, 160) || null,
+        seo_description: sanitizeText(input.seoDescription, 320) || null,
+        read_minutes: Math.max(1, Math.round(Number(input.readMinutes || 4))),
+        updated_at: now,
+      };
+
+      const { data: updated } = await supabase
+        .from('blog_posts')
+        .update(nextRow)
+        .eq('id', prev.id)
+        .select('*')
+        .maybeSingle();
+
+      if (updated) return mapBlogRow(updated as Record<string, unknown>);
+    } else if (!lookup.error) {
+      const { data: inserted } = await supabase
+        .from('blog_posts')
+        .upsert(
+          {
+            slug,
+            title: sanitizeText(input.title, 180) || 'مقاله جدید',
+            category: sanitizeText(input.category, 60) || 'معماری',
+            excerpt: sanitizeText(input.excerpt, 400),
+            content: sanitizeText(input.content, 15000),
+            cover_image: coverImage ?? null,
+            author: sanitizeText(input.author, 80) || actorName,
+            tags: Array.isArray(input.tags)
+              ? input.tags.map((t) => sanitizeText(t, 40)).filter(Boolean)
+              : [],
+            status: input.status || 'published',
+            scheduled_at: input.scheduledAt ?? null,
+            seo_title: sanitizeText(input.seoTitle, 160) || null,
+            seo_description: sanitizeText(input.seoDescription, 320) || null,
+            read_minutes: Math.max(1, Math.round(Number(input.readMinutes || 4))),
+            published_at: now,
+            updated_at: now,
+          },
+          { onConflict: 'slug' }
+        )
+        .select('*')
+        .maybeSingle();
+
+      if (inserted) return mapBlogRow(inserted as Record<string, unknown>);
+    }
+  }
+
   const existingIdx = input.id
     ? mem.blogPosts.findIndex((b) => b.id === input.id)
     : mem.blogPosts.findIndex((b) => b.slug === slug);
@@ -1163,9 +1516,11 @@ export async function upsertBlogPost(
       category: sanitizeText(input.category, 60) || mem.blogPosts[existingIdx].category,
       excerpt: sanitizeText(input.excerpt, 400),
       content: sanitizeText(input.content, 15000),
-      coverImage: sanitizeText(input.coverImage, 1_800_000) || mem.blogPosts[existingIdx].coverImage,
+      coverImage: coverImage || mem.blogPosts[existingIdx].coverImage,
       author: sanitizeText(input.author, 80) || actorName,
-      tags: Array.isArray(input.tags) ? input.tags.map((t) => sanitizeText(t, 40)).filter(Boolean) : mem.blogPosts[existingIdx].tags,
+      tags: Array.isArray(input.tags)
+        ? input.tags.map((t) => sanitizeText(t, 40)).filter(Boolean)
+        : mem.blogPosts[existingIdx].tags,
       status: input.status || mem.blogPosts[existingIdx].status,
       scheduledAt: input.scheduledAt,
       seoTitle: sanitizeText(input.seoTitle, 160) || undefined,
@@ -1173,32 +1528,7 @@ export async function upsertBlogPost(
       readMinutes: Math.max(1, Math.round(Number(input.readMinutes || 4))),
       updatedAt: now,
     };
-    const b = mem.blogPosts[existingIdx];
-    if (supabase) {
-      await supabase
-        .from('blog_posts')
-        .upsert(
-          {
-            slug: b.slug,
-            title: b.title,
-            category: b.category,
-            excerpt: b.excerpt,
-            content: b.content,
-            cover_image: b.coverImage ?? null,
-            author: b.author,
-            tags: b.tags,
-            status: b.status,
-            scheduled_at: b.scheduledAt ?? null,
-            seo_title: b.seoTitle ?? null,
-            seo_description: b.seoDescription ?? null,
-            read_minutes: b.readMinutes,
-            published_at: b.publishedAt,
-            updated_at: now,
-          },
-          { onConflict: 'slug' }
-        );
-    }
-    return b;
+    return mem.blogPosts[existingIdx];
   }
 
   const created: BlogPostRecord = {
@@ -1208,7 +1538,7 @@ export async function upsertBlogPost(
     category: sanitizeText(input.category, 60) || 'معماری',
     excerpt: sanitizeText(input.excerpt, 400),
     content: sanitizeText(input.content, 15000),
-    coverImage: sanitizeText(input.coverImage, 1_800_000) || undefined,
+    coverImage,
     author: sanitizeText(input.author, 80) || actorName,
     tags: Array.isArray(input.tags) ? input.tags.map((t) => sanitizeText(t, 40)).filter(Boolean) : [],
     status: input.status || 'published',
@@ -1220,33 +1550,6 @@ export async function upsertBlogPost(
     updatedAt: now,
   };
   mem.blogPosts.unshift(created);
-  if (supabase) {
-    const { data } = await supabase
-      .from('blog_posts')
-      .upsert(
-        {
-          slug: created.slug,
-          title: created.title,
-          category: created.category,
-          excerpt: created.excerpt,
-          content: created.content,
-          cover_image: created.coverImage ?? null,
-          author: created.author,
-          tags: created.tags,
-          status: created.status,
-          scheduled_at: created.scheduledAt ?? null,
-          seo_title: created.seoTitle ?? null,
-          seo_description: created.seoDescription ?? null,
-          read_minutes: created.readMinutes,
-          published_at: now,
-          updated_at: now,
-        },
-        { onConflict: 'slug' }
-      )
-      .select('id')
-      .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
-  }
   return created;
 }
 
@@ -1262,7 +1565,33 @@ export async function deleteBlogPost(id: number): Promise<void> {
 export async function upsertFaq(input: Partial<FaqRecord>): Promise<FaqRecord> {
   const mem = getMemoryState();
   const supabase = getSupabaseAdmin();
+
   if (input.id) {
+    if (supabase) {
+      const { data: existingRow, error } = await supabase
+        .from('faqs')
+        .select('*')
+        .eq('id', input.id)
+        .maybeSingle();
+
+      if (!error && existingRow) {
+        const { data: updated } = await supabase
+          .from('faqs')
+          .update({
+            question: sanitizeText(input.question, 300) || String(existingRow.question),
+            answer: sanitizeText(input.answer, 2000) || String(existingRow.answer),
+            category: sanitizeText(input.category, 60) || String(existingRow.category),
+            sort_order: Number(input.sortOrder ?? existingRow.sort_order),
+            is_published: input.isPublished !== false,
+          })
+          .eq('id', input.id)
+          .select('*')
+          .maybeSingle();
+
+        if (updated) return mapFaqRow(updated as Record<string, unknown>);
+      }
+    }
+
     const idx = mem.faqs.findIndex((f) => f.id === input.id);
     if (idx >= 0) {
       mem.faqs[idx] = {
@@ -1273,22 +1602,10 @@ export async function upsertFaq(input: Partial<FaqRecord>): Promise<FaqRecord> {
         sortOrder: Number(input.sortOrder ?? mem.faqs[idx].sortOrder),
         isPublished: input.isPublished !== false,
       };
-      if (supabase) {
-        const f = mem.faqs[idx];
-        await supabase
-          .from('faqs')
-          .update({
-            question: f.question,
-            answer: f.answer,
-            category: f.category,
-            sort_order: f.sortOrder,
-            is_published: f.isPublished,
-          })
-          .eq('id', f.id);
-      }
       return mem.faqs[idx];
     }
   }
+
   const created: FaqRecord = {
     id: nextNumericId(mem.faqs),
     question: sanitizeText(input.question, 300) || 'سوال جدید',
@@ -1298,6 +1615,7 @@ export async function upsertFaq(input: Partial<FaqRecord>): Promise<FaqRecord> {
     isPublished: input.isPublished !== false,
   };
   mem.faqs.push(created);
+
   if (supabase) {
     const { data } = await supabase
       .from('faqs')
@@ -1308,9 +1626,9 @@ export async function upsertFaq(input: Partial<FaqRecord>): Promise<FaqRecord> {
         sort_order: created.sortOrder,
         is_published: created.isPublished,
       })
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
+    if (data) return mapFaqRow(data as Record<string, unknown>);
   }
   return created;
 }
@@ -1327,38 +1645,78 @@ export async function upsertMediaAsset(
 ): Promise<MediaAssetRecord> {
   const mem = getMemoryState();
   const supabase = getSupabaseAdmin();
+
   if (input.id) {
+    if (supabase) {
+      const { data: existingRow, error } = await supabase
+        .from('media_assets')
+        .select('*')
+        .eq('id', input.id)
+        .maybeSingle();
+
+      if (!error && existingRow) {
+        const { data: updated } = await supabase
+          .from('media_assets')
+          .update({
+            name: sanitizeText(input.name, 140) || String(existingRow.name),
+            folder: input.folder || String(existingRow.folder),
+            alt_text:
+              input.altText !== undefined
+                ? sanitizeText(input.altText, 240)
+                : String(existingRow.alt_text || ''),
+          })
+          .eq('id', input.id)
+          .select('*')
+          .maybeSingle();
+
+        if (updated) return mapMediaRow(updated as Record<string, unknown>);
+      }
+    }
+
     const idx = mem.mediaAssets.findIndex((m) => m.id === input.id);
     if (idx >= 0) {
       mem.mediaAssets[idx] = {
         ...mem.mediaAssets[idx],
         name: sanitizeText(input.name, 140) || mem.mediaAssets[idx].name,
         folder: input.folder || mem.mediaAssets[idx].folder,
-        altText: input.altText !== undefined ? sanitizeText(input.altText, 240) : mem.mediaAssets[idx].altText,
+        altText:
+          input.altText !== undefined ? sanitizeText(input.altText, 240) : mem.mediaAssets[idx].altText,
       };
-      const m = mem.mediaAssets[idx];
-      if (supabase) {
-        await supabase
-          .from('media_assets')
-          .update({ name: m.name, folder: m.folder, alt_text: m.altText })
-          .eq('id', m.id);
-      }
-      return m;
+      return mem.mediaAssets[idx];
     }
   }
+
+  let finalUrl = sanitizeText(input.url, 1_800_000);
+  let mimeType = sanitizeText(input.mimeType, 60) || 'image/jpeg';
+  let sizeBytes = Math.max(0, Math.round(Number(input.sizeBytes || 0)));
+  const fileName = sanitizeText(input.name, 140) || `asset-${Date.now().toString().slice(-4)}.webp`;
+  const folder = input.folder || 'general';
+
+  if (finalUrl.startsWith('data:image/')) {
+    const uploadRes = await uploadImageToSupabaseStorage({
+      dataUrl: finalUrl,
+      folder,
+      fileName,
+    });
+    finalUrl = uploadRes.url;
+    if (uploadRes.mimeType) mimeType = uploadRes.mimeType;
+    if (uploadRes.sizeBytes) sizeBytes = uploadRes.sizeBytes;
+  }
+
   const created: MediaAssetRecord = {
     id: nextNumericId(mem.mediaAssets),
-    name: sanitizeText(input.name, 140) || `asset-${Date.now().toString().slice(-4)}.jpg`,
-    folder: input.folder || 'general',
-    url: sanitizeText(input.url, 1_800_000),
+    name: fileName,
+    folder,
+    url: finalUrl,
     altText: sanitizeText(input.altText, 240),
-    mimeType: sanitizeText(input.mimeType, 60) || 'image/jpeg',
-    sizeBytes: Math.max(0, Math.round(Number(input.sizeBytes || 0))),
+    mimeType,
+    sizeBytes,
     width: input.width ? Number(input.width) : undefined,
     height: input.height ? Number(input.height) : undefined,
     createdAt: new Date().toISOString(),
   };
   mem.mediaAssets.unshift(created);
+
   if (supabase) {
     const { data } = await supabase
       .from('media_assets')
@@ -1372,27 +1730,72 @@ export async function upsertMediaAsset(
         width: created.width ?? null,
         height: created.height ?? null,
       })
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
+    if (data) return mapMediaRow(data as Record<string, unknown>);
   }
   return created;
 }
 
 export async function deleteMediaAsset(id: number): Promise<void> {
   const mem = getMemoryState();
+  const memTarget = mem.mediaAssets.find((m) => m.id === id);
   mem.mediaAssets = mem.mediaAssets.filter((m) => m.id !== id);
+
   const supabase = getSupabaseAdmin();
-  if (supabase) await supabase.from('media_assets').delete().eq('id', id);
+  if (supabase) {
+    const { data: row } = await supabase
+      .from('media_assets')
+      .select('url')
+      .eq('id', id)
+      .maybeSingle();
+    const targetUrl = (row?.url ? String(row.url) : undefined) || memTarget?.url;
+    if (targetUrl) {
+      await deleteImageFromSupabaseStorage(targetUrl);
+    }
+    await supabase.from('media_assets').delete().eq('id', id);
+  }
 }
 
 export async function upsertDiscountCode(
   input: Partial<DiscountCodeRecord>
 ): Promise<DiscountCodeRecord> {
   const mem = getMemoryState();
-  const code = sanitizeText(input.code, 40).toUpperCase() || `CODE${Date.now().toString().slice(-4)}`;
+  const code =
+    sanitizeText(input.code, 40).toUpperCase() || `CODE${Date.now().toString().slice(-4)}`;
   const supabase = getSupabaseAdmin();
+
   if (input.id) {
+    if (supabase) {
+      const { data: existingRow, error } = await supabase
+        .from('discounts')
+        .select('*')
+        .eq('id', input.id)
+        .maybeSingle();
+
+      if (!error && existingRow) {
+        const { data: updated } = await supabase
+          .from('discounts')
+          .update({
+            code,
+            title: sanitizeText(input.title, 140) || String(existingRow.title),
+            discount_type: input.type || String(existingRow.discount_type),
+            value: Math.max(0, Math.round(Number(input.value ?? existingRow.value))),
+            min_purchase: Math.max(0, Math.round(Number(input.minPurchase ?? 0))),
+            max_uses: Math.max(0, Math.round(Number(input.maxUses ?? 100))),
+            start_date: sanitizeText(input.startDate, 20) || String(existingRow.start_date),
+            end_date: sanitizeText(input.endDate, 20) || String(existingRow.end_date),
+            applies_to_category: sanitizeText(input.appliesToCategory, 80) || 'all',
+            is_active: input.isActive !== false,
+          })
+          .eq('id', input.id)
+          .select('*')
+          .maybeSingle();
+
+        if (updated) return mapDiscountRow(updated as Record<string, unknown>);
+      }
+    }
+
     const idx = mem.discounts.findIndex((d) => d.id === input.id);
     if (idx >= 0) {
       mem.discounts[idx] = {
@@ -1408,27 +1811,10 @@ export async function upsertDiscountCode(
         appliesToCategory: sanitizeText(input.appliesToCategory, 80) || 'all',
         isActive: input.isActive !== false,
       };
-      const d = mem.discounts[idx];
-      if (supabase) {
-        await supabase
-          .from('discounts')
-          .update({
-            code: d.code,
-            title: d.title,
-            discount_type: d.type,
-            value: d.value,
-            min_purchase: d.minPurchase,
-            max_uses: d.maxUses,
-            start_date: d.startDate,
-            end_date: d.endDate,
-            applies_to_category: d.appliesToCategory ?? 'all',
-            is_active: d.isActive,
-          })
-          .eq('id', d.id);
-      }
-      return d;
+      return mem.discounts[idx];
     }
   }
+
   const created: DiscountCodeRecord = {
     id: nextNumericId(mem.discounts),
     code,
@@ -1439,12 +1825,15 @@ export async function upsertDiscountCode(
     maxUses: Math.max(0, Math.round(Number(input.maxUses ?? 100))),
     usedCount: 0,
     startDate: sanitizeText(input.startDate, 20) || new Date().toISOString().slice(0, 10),
-    endDate: sanitizeText(input.endDate, 20) || new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10),
+    endDate:
+      sanitizeText(input.endDate, 20) ||
+      new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10),
     appliesToCategory: sanitizeText(input.appliesToCategory, 80) || 'all',
     isActive: input.isActive !== false,
     createdAt: new Date().toISOString(),
   };
   mem.discounts.unshift(created);
+
   if (supabase) {
     const { data } = await supabase
       .from('discounts')
@@ -1464,9 +1853,9 @@ export async function upsertDiscountCode(
         },
         { onConflict: 'code' }
       )
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
+    if (data) return mapDiscountRow(data as Record<string, unknown>);
   }
   return created;
 }
@@ -1476,6 +1865,37 @@ export async function deleteDiscountCode(id: number): Promise<void> {
   mem.discounts = mem.discounts.filter((d) => d.id !== id);
   const supabase = getSupabaseAdmin();
   if (supabase) await supabase.from('discounts').delete().eq('id', id);
+}
+
+export async function sweepExpiredDiscounts(todayDate: string): Promise<number> {
+  const mem = getMemoryState();
+  let expiredCount = 0;
+
+  for (const d of mem.discounts) {
+    if (d.isActive && d.endDate < todayDate) {
+      d.isActive = false;
+      expiredCount += 1;
+    }
+  }
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from('discounts')
+        .update({ is_active: false })
+        .eq('is_active', true)
+        .lt('end_date', todayDate)
+        .select('id');
+      if (Array.isArray(data)) {
+        expiredCount = Math.max(expiredCount, data.length);
+      }
+    } catch {
+      // ignore if table not ready
+    }
+  }
+
+  return expiredCount;
 }
 
 export async function upsertRedirectRule(
@@ -1489,6 +1909,24 @@ export async function upsertRedirectRule(
   const supabase = getSupabaseAdmin();
 
   if (input.id) {
+    if (supabase) {
+      const { data: updated, error } = await supabase
+        .from('seo_redirects')
+        .update({
+          from_path: fromPath,
+          to_path: toPath,
+          status_code: Number(input.statusCode) === 302 ? 302 : 301,
+          is_active: input.isActive !== false,
+        })
+        .eq('id', input.id)
+        .select('*')
+        .maybeSingle();
+
+      if (!error && updated) {
+        return mapRedirectRow(updated as Record<string, unknown>);
+      }
+    }
+
     const idx = mem.redirects.findIndex((r) => r.id === input.id);
     if (idx >= 0) {
       mem.redirects[idx] = {
@@ -1498,21 +1936,10 @@ export async function upsertRedirectRule(
         statusCode: Number(input.statusCode) === 302 ? 302 : 301,
         isActive: input.isActive !== false,
       };
-      const r = mem.redirects[idx];
-      if (supabase) {
-        await supabase
-          .from('seo_redirects')
-          .update({
-            from_path: r.fromPath,
-            to_path: r.toPath,
-            status_code: r.statusCode,
-            is_active: r.isActive,
-          })
-          .eq('id', r.id);
-      }
-      return r;
+      return mem.redirects[idx];
     }
   }
+
   const created: SeoRedirectRecord = {
     id: nextNumericId(mem.redirects),
     fromPath,
@@ -1523,6 +1950,7 @@ export async function upsertRedirectRule(
     createdAt: new Date().toISOString(),
   };
   mem.redirects.unshift(created);
+
   if (supabase) {
     const { data } = await supabase
       .from('seo_redirects')
@@ -1535,9 +1963,9 @@ export async function upsertRedirectRule(
         },
         { onConflict: 'from_path' }
       )
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
+    if (data) return mapRedirectRow(data as Record<string, unknown>);
   }
   return created;
 }
@@ -1547,6 +1975,35 @@ export async function deleteRedirectRule(id: number): Promise<void> {
   mem.redirects = mem.redirects.filter((r) => r.id !== id);
   const supabase = getSupabaseAdmin();
   if (supabase) await supabase.from('seo_redirects').delete().eq('id', id);
+}
+
+async function recalculateProductReviewStats(productId: number): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !productId) return;
+  try {
+    const { data, error } = await supabase
+      .from('product_reviews')
+      .select('rating')
+      .eq('product_id', productId)
+      .eq('status', 'approved')
+      .eq('kind', 'review');
+
+    if (error || !Array.isArray(data)) return;
+    const count = data.length;
+    const avg =
+      count > 0
+        ? Math.round(
+            (data.reduce((sum, r) => sum + Number(r.rating || 5), 0) / count) * 10
+          ) / 10
+        : 5;
+
+    await supabase
+      .from('products')
+      .update({ reviews_count: count, rating: avg })
+      .eq('id', productId);
+  } catch {
+    // non-fatal stats sync
+  }
 }
 
 export async function submitProductReview(input: {
@@ -1583,9 +2040,9 @@ export async function submitProductReview(input: {
         status: 'pending',
         kind: created.kind,
       })
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) created.id = Number(data.id);
+    if (data) return mapReviewRow(data as Record<string, unknown>);
   }
   return created;
 }
@@ -1597,29 +2054,56 @@ export async function moderateProductReview(input: {
 }): Promise<ProductReviewRecord | null> {
   const mem = getMemoryState();
   const idx = mem.reviews.findIndex((r) => r.id === input.id);
-  if (idx < 0) return null;
-  if (input.status) mem.reviews[idx].status = input.status;
-  if (input.adminReply !== undefined) {
-    mem.reviews[idx].adminReply = sanitizeText(input.adminReply, 1000);
+  if (idx >= 0) {
+    if (input.status) mem.reviews[idx].status = input.status;
+    if (input.adminReply !== undefined) {
+      mem.reviews[idx].adminReply = sanitizeText(input.adminReply, 1000);
+    }
   }
+
   const supabase = getSupabaseAdmin();
   if (supabase) {
-    await supabase
+    const patch: Record<string, unknown> = {};
+    if (input.status) patch.status = input.status;
+    if (input.adminReply !== undefined) {
+      patch.admin_reply = sanitizeText(input.adminReply, 1000) || null;
+    }
+
+    const { data, error } = await supabase
       .from('product_reviews')
-      .update({
-        status: mem.reviews[idx].status,
-        admin_reply: mem.reviews[idx].adminReply ?? null,
-      })
-      .eq('id', input.id);
+      .update(patch)
+      .eq('id', input.id)
+      .select('*')
+      .maybeSingle();
+
+    if (!error && data) {
+      const mapped = mapReviewRow(data as Record<string, unknown>);
+      await recalculateProductReviewStats(mapped.productId);
+      return mapped;
+    }
+    if (!error && !data) {
+      return null;
+    }
   }
-  return mem.reviews[idx];
+
+  return idx >= 0 ? mem.reviews[idx] : null;
 }
 
 export async function deleteProductReview(id: number): Promise<void> {
   const mem = getMemoryState();
   mem.reviews = mem.reviews.filter((r) => r.id !== id);
   const supabase = getSupabaseAdmin();
-  if (supabase) await supabase.from('product_reviews').delete().eq('id', id);
+  if (supabase) {
+    const { data } = await supabase
+      .from('product_reviews')
+      .delete()
+      .eq('id', id)
+      .select('product_id')
+      .maybeSingle();
+    if (data?.product_id) {
+      await recalculateProductReviewStats(Number(data.product_id));
+    }
+  }
 }
 
 export async function createSupportTicket(input: {
@@ -1635,7 +2119,7 @@ export async function createSupportTicket(input: {
   const id = nextNumericId(mem.tickets);
   const ticket: SupportTicketRecord = {
     id,
-    ticketNumber: `TKT-${4050 + id}`,
+    ticketNumber: `TKT-${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 89)}`,
     customerName: sanitizeText(input.customerName, 100) || 'مشتری',
     customerContact: sanitizeText(input.customerContact, 120) || 'نامشخص',
     subject: sanitizeText(input.subject, 200) || 'درخواست پشتیبانی',
@@ -1668,9 +2152,9 @@ export async function createSupportTicket(input: {
         status: ticket.status,
         messages: ticket.messages,
       })
-      .select('id')
+      .select('*')
       .maybeSingle();
-    if (data?.id) ticket.id = Number(data.id);
+    if (data) return mapTicketRow(data as Record<string, unknown>);
   }
   return ticket;
 }
@@ -1682,9 +2166,51 @@ export async function replyOrUpdateTicket(input: {
   adminName?: string;
 }): Promise<SupportTicketRecord | null> {
   const mem = getMemoryState();
+  const now = new Date().toISOString();
+  const supabase = getSupabaseAdmin();
+
+  if (supabase) {
+    const { data: existingRow, error } = await supabase
+      .from('support_tickets')
+      .select('*')
+      .eq('id', input.id)
+      .maybeSingle();
+
+    if (!error) {
+      if (!existingRow) return null;
+      const existing = mapTicketRow(existingRow as Record<string, unknown>);
+      const nextMessages = [...existing.messages];
+      let nextStatus = input.status || existing.status;
+
+      if (input.replyText && input.replyText.trim()) {
+        nextMessages.push({
+          sender: 'admin',
+          author: input.adminName || 'پشتیبانی مولینو',
+          text: sanitizeText(input.replyText, 2000),
+          createdAt: now,
+        });
+        if (!input.status && nextStatus === 'open') {
+          nextStatus = 'in_progress';
+        }
+      }
+
+      const { data: updated } = await supabase
+        .from('support_tickets')
+        .update({
+          status: nextStatus,
+          messages: nextMessages,
+          updated_at: now,
+        })
+        .eq('id', input.id)
+        .select('*')
+        .maybeSingle();
+
+      if (updated) return mapTicketRow(updated as Record<string, unknown>);
+    }
+  }
+
   const idx = mem.tickets.findIndex((t) => t.id === input.id);
   if (idx < 0) return null;
-  const now = new Date().toISOString();
   if (input.status) mem.tickets[idx].status = input.status;
   if (input.replyText && input.replyText.trim()) {
     mem.tickets[idx].messages.push({
@@ -1698,18 +2224,6 @@ export async function replyOrUpdateTicket(input: {
     }
   }
   mem.tickets[idx].updatedAt = now;
-
-  const supabase = getSupabaseAdmin();
-  if (supabase) {
-    await supabase
-      .from('support_tickets')
-      .update({
-        status: mem.tickets[idx].status,
-        messages: mem.tickets[idx].messages,
-        updated_at: now,
-      })
-      .eq('id', input.id);
-  }
   return mem.tickets[idx];
 }
 
@@ -1737,6 +2251,7 @@ export async function createFullBackupSnapshot(params: {
   };
   const serialized = JSON.stringify(payload);
   const mem = getMemoryState();
+  const retention = store.backupSchedule.retentionCount || 14;
   const backupEntry: BackupRecord & { payload?: unknown } = {
     id: nextNumericId(mem.backups),
     label:
@@ -1752,10 +2267,12 @@ export async function createFullBackupSnapshot(params: {
       'customers',
       'cms_pages',
       'blog_posts',
+      'faqs',
       'discounts',
+      'seo_redirects',
       'media_assets',
-      'reviews',
-      'tickets',
+      'product_reviews',
+      'support_tickets',
     ],
     createdBy: params.createdBy,
     payload,
@@ -1763,8 +2280,8 @@ export async function createFullBackupSnapshot(params: {
   };
 
   mem.backups.unshift(backupEntry);
-  if (mem.backups.length > (mem.backupSchedule.retentionCount || 10)) {
-    mem.backups.length = mem.backupSchedule.retentionCount || 10;
+  if (mem.backups.length > retention) {
+    mem.backups.length = retention;
   }
 
   const supabase = getSupabaseAdmin();
@@ -1783,6 +2300,18 @@ export async function createFullBackupSnapshot(params: {
       .select('id')
       .maybeSingle();
     if (data?.id) backupEntry.id = Number(data.id);
+
+    // Prune older backups past retention count in Supabase
+    const { data: allBackups } = await supabase
+      .from('backups')
+      .select('id')
+      .order('created_at', { ascending: false });
+    if (Array.isArray(allBackups) && allBackups.length > retention) {
+      const toRemove = allBackups.slice(retention).map((b) => Number(b.id));
+      if (toRemove.length > 0) {
+        await supabase.from('backups').delete().in('id', toRemove);
+      }
+    }
   }
 
   const { payload: _omit, ...publicRecord } = backupEntry;
@@ -1791,10 +2320,6 @@ export async function createFullBackupSnapshot(params: {
 }
 
 export async function getBackupPayloadById(id: number): Promise<unknown | null> {
-  const mem = getMemoryState();
-  const local = mem.backups.find((b) => b.id === id);
-  if (local?.payload) return local.payload;
-
   const supabase = getSupabaseAdmin();
   if (supabase) {
     const { data } = await supabase
@@ -1802,18 +2327,31 @@ export async function getBackupPayloadById(id: number): Promise<unknown | null> 
       .select('payload')
       .eq('id', id)
       .maybeSingle();
-    if (data?.payload) return data.payload;
+    if (data?.payload && Object.keys(data.payload as object).length > 0) {
+      return data.payload;
+    }
   }
-  // Return current live snapshot if initial seed backup has empty payload
-  const storefront = await getStorefrontPayload({ includeInactive: true });
+
+  const mem = getMemoryState();
+  const local = mem.backups.find((b) => b.id === id);
+  if (local?.payload && Object.keys(local.payload as object).length > 0) {
+    return local.payload;
+  }
+
+  const store = await getEnterpriseStore();
   return {
-    config: storefront.config,
-    products: storefront.products,
-    orders: mem.orders,
-    customers: mem.customers,
-    pages: mem.pages,
-    blogPosts: mem.blogPosts,
-    discounts: mem.discounts,
+    config: (await getStorefrontPayload({ includeInactive: true })).config,
+    products: store.products,
+    orders: store.orders,
+    customers: store.customers,
+    pages: store.pages,
+    blogPosts: store.blogPosts,
+    faqs: store.faqs,
+    discounts: store.discounts,
+    redirects: store.redirects,
+    reviews: store.reviews,
+    tickets: store.tickets,
+    mediaAssets: store.mediaAssets,
   };
 }
 
@@ -1838,30 +2376,257 @@ export async function restoreBackupById(id: number): Promise<{ ok: boolean; erro
   if (Array.isArray(snap.customers)) mem.customers = snap.customers as CustomerRecord[];
   if (Array.isArray(snap.pages)) mem.pages = snap.pages as CmsPageRecord[];
   if (Array.isArray(snap.blogPosts)) mem.blogPosts = snap.blogPosts as BlogPostRecord[];
+  if (Array.isArray(snap.faqs)) mem.faqs = snap.faqs as FaqRecord[];
   if (Array.isArray(snap.discounts)) mem.discounts = snap.discounts as DiscountCodeRecord[];
+  if (Array.isArray(snap.redirects)) mem.redirects = snap.redirects as SeoRedirectRecord[];
+  if (Array.isArray(snap.reviews)) mem.reviews = snap.reviews as ProductReviewRecord[];
+  if (Array.isArray(snap.tickets)) mem.tickets = snap.tickets as SupportTicketRecord[];
   if (Array.isArray(snap.mediaAssets)) mem.mediaAssets = snap.mediaAssets as MediaAssetRecord[];
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    try {
+      if (Array.isArray(snap.customers)) {
+        await supabase.from('customers').delete().gte('id', 0);
+        if (mem.customers.length > 0) {
+          await supabase.from('customers').insert(
+            mem.customers.map((c) => ({
+              name: c.name,
+              phone: c.phone,
+              email: c.email ?? null,
+              city: c.city ?? null,
+              address: c.address ?? null,
+              customer_group: c.group,
+              status: c.status,
+              total_spent: c.totalSpent,
+              orders_count: c.ordersCount,
+              internal_notes: c.internalNotes ?? '',
+              created_at: c.createdAt,
+              last_order_at: c.lastOrderAt ?? null,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.orders)) {
+        await supabase.from('orders').delete().gte('id', 0);
+        if (mem.orders.length > 0) {
+          await supabase.from('orders').insert(
+            mem.orders.map((o) => ({
+              order_number: o.orderNumber,
+              customer_name: o.customerName,
+              customer_phone: o.customerPhone,
+              customer_email: o.customerEmail ?? null,
+              shipping_address: o.shippingAddress,
+              postal_code: o.postalCode ?? null,
+              status: o.status,
+              payment_status: o.paymentStatus,
+              payment_method: o.paymentMethod,
+              transaction_ref: o.transactionRef ?? null,
+              tracking_number: o.trackingNumber ?? null,
+              shipping_method: o.shippingMethod ?? null,
+              items: o.items,
+              subtotal: o.subtotal,
+              discount_amount: o.discountAmount,
+              coupon_code: o.couponCode ?? null,
+              tax_amount: o.taxAmount,
+              shipping_cost: o.shippingCost,
+              total: o.total,
+              refund_amount: o.refundAmount ?? 0,
+              refund_reason: o.refundReason ?? null,
+              internal_notes: o.internalNotes ?? '',
+              created_at: o.createdAt,
+              updated_at: o.updatedAt,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.pages)) {
+        await supabase.from('cms_pages').delete().gte('id', 0);
+        if (mem.pages.length > 0) {
+          await supabase.from('cms_pages').insert(
+            mem.pages.map((p) => ({
+              slug: p.slug,
+              title: p.title,
+              page_type: p.pageType,
+              excerpt: p.excerpt,
+              content: p.content,
+              status: p.status,
+              scheduled_at: p.scheduledAt ?? null,
+              seo_title: p.seoTitle ?? null,
+              seo_description: p.seoDescription ?? null,
+              canonical_url: p.canonicalUrl ?? null,
+              no_index: Boolean(p.noIndex),
+              updated_at: p.updatedAt,
+              updated_by: p.updatedBy ?? 'restore',
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.blogPosts)) {
+        await supabase.from('blog_posts').delete().gte('id', 0);
+        if (mem.blogPosts.length > 0) {
+          await supabase.from('blog_posts').insert(
+            mem.blogPosts.map((b) => ({
+              slug: b.slug,
+              title: b.title,
+              category: b.category,
+              excerpt: b.excerpt,
+              content: b.content,
+              cover_image: b.coverImage ?? null,
+              author: b.author,
+              tags: b.tags,
+              status: b.status,
+              scheduled_at: b.scheduledAt ?? null,
+              seo_title: b.seoTitle ?? null,
+              seo_description: b.seoDescription ?? null,
+              read_minutes: b.readMinutes,
+              published_at: b.publishedAt,
+              updated_at: b.updatedAt,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.faqs)) {
+        await supabase.from('faqs').delete().gte('id', 0);
+        if (mem.faqs.length > 0) {
+          await supabase.from('faqs').insert(
+            mem.faqs.map((f) => ({
+              question: f.question,
+              answer: f.answer,
+              category: f.category,
+              sort_order: f.sortOrder,
+              is_published: f.isPublished,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.discounts)) {
+        await supabase.from('discounts').delete().gte('id', 0);
+        if (mem.discounts.length > 0) {
+          await supabase.from('discounts').insert(
+            mem.discounts.map((d) => ({
+              code: d.code,
+              title: d.title,
+              discount_type: d.type,
+              value: d.value,
+              min_purchase: d.minPurchase,
+              max_uses: d.maxUses,
+              used_count: d.usedCount,
+              start_date: d.startDate,
+              end_date: d.endDate,
+              applies_to_category: d.appliesToCategory ?? 'all',
+              is_active: d.isActive,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.redirects)) {
+        await supabase.from('seo_redirects').delete().gte('id', 0);
+        if (mem.redirects.length > 0) {
+          await supabase.from('seo_redirects').insert(
+            mem.redirects.map((r) => ({
+              from_path: r.fromPath,
+              to_path: r.toPath,
+              status_code: r.statusCode,
+              hits: r.hits,
+              is_active: r.isActive,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.mediaAssets)) {
+        await supabase.from('media_assets').delete().gte('id', 0);
+        if (mem.mediaAssets.length > 0) {
+          await supabase.from('media_assets').insert(
+            mem.mediaAssets.map((m) => ({
+              name: m.name,
+              folder: m.folder,
+              url: m.url,
+              alt_text: m.altText,
+              mime_type: m.mimeType,
+              size_bytes: m.sizeBytes,
+              width: m.width ?? null,
+              height: m.height ?? null,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.reviews)) {
+        await supabase.from('product_reviews').delete().gte('id', 0);
+        if (mem.reviews.length > 0) {
+          await supabase.from('product_reviews').insert(
+            mem.reviews.map((rev) => ({
+              product_id: rev.productId,
+              product_title: rev.productTitle,
+              author_name: rev.authorName,
+              rating: rev.rating,
+              comment: rev.comment,
+              admin_reply: rev.adminReply ?? null,
+              status: rev.status,
+              kind: rev.kind,
+              created_at: rev.createdAt,
+            }))
+          );
+        }
+      }
+
+      if (Array.isArray(snap.tickets)) {
+        await supabase.from('support_tickets').delete().gte('id', 0);
+        if (mem.tickets.length > 0) {
+          await supabase.from('support_tickets').insert(
+            mem.tickets.map((t) => ({
+              ticket_number: t.ticketNumber,
+              customer_name: t.customerName,
+              customer_contact: t.customerContact,
+              subject: t.subject,
+              category: t.category,
+              priority: t.priority,
+              status: t.status,
+              messages: t.messages,
+              created_at: t.createdAt,
+              updated_at: t.updatedAt,
+            }))
+          );
+        }
+      }
+    } catch {
+      return { ok: false, error: 'بازیابی برخی جداول در Supabase با خطا مواجه شد.' };
+    }
+  }
 
   return { ok: true };
 }
 
-export async function seedFullEnterpriseDatabase(): Promise<{
+export async function resetEnterpriseToCleanStructure(
+  actorName = 'admin',
+  ipAddress = '127.0.0.1'
+): Promise<{
   ok: boolean;
-  source: 'supabase' | 'memory-preview';
+  source: 'supabase' | 'error';
   error?: string;
 }> {
-  const baseSeed = await seedDefaultStorefront();
-  if (!baseSeed.ok) return baseSeed;
+  const baseReset = await resetStorefrontToCleanStructure();
+  if (!baseReset.ok) return baseReset;
 
-  globalThis.__molinoEnterpriseState = undefined;
-  const mem = getMemoryState();
   const supabase = getSupabaseAdmin();
-
   if (!supabase) {
-    return { ok: true, source: 'memory-preview' };
+    return {
+      ok: false,
+      source: 'error',
+      error: 'اتصال به پایگاه داده Supabase برقرار نیست.',
+    };
   }
 
   try {
-    await Promise.all([
+    const deletions = await Promise.all([
       supabase.from('customers').delete().gte('id', 0),
       supabase.from('orders').delete().gte('id', 0),
       supabase.from('cms_pages').delete().gte('id', 0),
@@ -1872,193 +2637,72 @@ export async function seedFullEnterpriseDatabase(): Promise<{
       supabase.from('seo_redirects').delete().gte('id', 0),
       supabase.from('product_reviews').delete().gte('id', 0),
       supabase.from('support_tickets').delete().gte('id', 0),
+      supabase.from('content_revisions').delete().gte('id', 0),
+      supabase.from('backups').delete().gte('id', 0),
       supabase.from('traffic_stats').delete().neq('stat_date', ''),
+      supabase.from('audit_logs').delete().gte('id', 0),
+      supabase.from('system_logs').delete().gte('id', 0),
     ]);
 
-    await supabase.from('customers').insert(
-      mem.customers.map((c) => ({
-        name: c.name,
-        phone: c.phone,
-        email: c.email ?? null,
-        city: c.city ?? null,
-        address: c.address ?? null,
-        customer_group: c.group,
-        status: c.status,
-        total_spent: c.totalSpent,
-        orders_count: c.ordersCount,
-        internal_notes: c.internalNotes ?? '',
-        created_at: c.createdAt,
-        last_order_at: c.lastOrderAt ?? null,
-      }))
-    );
+    const firstErr = deletions.find((r) => r.error)?.error;
+    if (firstErr) {
+      return {
+        ok: false,
+        source: 'error',
+        error: 'پاکسازی برخی جداول در Supabase با خطا مواجه شد.',
+      };
+    }
 
-    await supabase.from('orders').insert(
-      mem.orders.map((o) => ({
-        order_number: o.orderNumber,
-        customer_name: o.customerName,
-        customer_phone: o.customerPhone,
-        customer_email: o.customerEmail ?? null,
-        shipping_address: o.shippingAddress,
-        postal_code: o.postalCode ?? null,
-        status: o.status,
-        payment_status: o.paymentStatus,
-        payment_method: o.paymentMethod,
-        transaction_ref: o.transactionRef ?? null,
-        tracking_number: o.trackingNumber ?? null,
-        shipping_method: o.shippingMethod ?? null,
-        items: o.items,
-        subtotal: o.subtotal,
-        discount_amount: o.discountAmount,
-        coupon_code: o.couponCode ?? null,
-        tax_amount: o.taxAmount,
-        shipping_cost: o.shippingCost,
-        total: o.total,
-        refund_amount: o.refundAmount ?? 0,
-        refund_reason: o.refundReason ?? null,
-        internal_notes: o.internalNotes ?? '',
-        created_at: o.createdAt,
-        updated_at: o.updatedAt,
-      }))
-    );
+    globalThis.__molinoEnterpriseState = undefined;
 
-    await supabase.from('cms_pages').insert(
-      mem.pages.map((p) => ({
-        slug: p.slug,
-        title: p.title,
-        page_type: p.pageType,
-        excerpt: p.excerpt,
-        content: p.content,
-        status: p.status,
-        seo_title: p.seoTitle ?? null,
-        seo_description: p.seoDescription ?? null,
-        updated_at: p.updatedAt,
-        updated_by: p.updatedBy ?? 'admin',
-      }))
-    );
+    await saveEnterpriseOpsState({
+      initialized: true,
+      backupSchedule: structuredClone(SEED_BACKUP_SCHEDULE),
+      cronJobs: structuredClone(SEED_CRON_JOBS),
+      cacheClearedAt: new Date().toISOString(),
+    });
 
-    await supabase.from('blog_posts').insert(
-      mem.blogPosts.map((b) => ({
-        slug: b.slug,
-        title: b.title,
-        category: b.category,
-        excerpt: b.excerpt,
-        content: b.content,
-        cover_image: b.coverImage ?? null,
-        author: b.author,
-        tags: b.tags,
-        status: b.status,
-        seo_title: b.seoTitle ?? null,
-        seo_description: b.seoDescription ?? null,
-        read_minutes: b.readMinutes,
-        published_at: b.publishedAt,
-        updated_at: b.updatedAt,
-      }))
-    );
-
-    await supabase.from('faqs').insert(
-      mem.faqs.map((f) => ({
-        question: f.question,
-        answer: f.answer,
-        category: f.category,
-        sort_order: f.sortOrder,
-        is_published: f.isPublished,
-      }))
-    );
-
-    await supabase.from('media_assets').insert(
-      mem.mediaAssets.map((m) => ({
-        name: m.name,
-        folder: m.folder,
-        url: m.url,
-        alt_text: m.altText,
-        mime_type: m.mimeType,
-        size_bytes: m.sizeBytes,
-        width: m.width ?? null,
-        height: m.height ?? null,
-      }))
-    );
-
-    await supabase.from('discounts').insert(
-      mem.discounts.map((d) => ({
-        code: d.code,
-        title: d.title,
-        discount_type: d.type,
-        value: d.value,
-        min_purchase: d.minPurchase,
-        max_uses: d.maxUses,
-        used_count: d.usedCount,
-        start_date: d.startDate,
-        end_date: d.endDate,
-        applies_to_category: d.appliesToCategory ?? 'all',
-        is_active: d.isActive,
-      }))
-    );
-
-    await supabase.from('seo_redirects').insert(
-      mem.redirects.map((r) => ({
-        from_path: r.fromPath,
-        to_path: r.toPath,
-        status_code: r.statusCode,
-        hits: r.hits,
-        is_active: r.isActive,
-      }))
-    );
-
-    await supabase.from('product_reviews').insert(
-      mem.reviews.map((rev) => ({
-        product_id: rev.productId,
-        product_title: rev.productTitle,
-        author_name: rev.authorName,
-        rating: rev.rating,
-        comment: rev.comment,
-        admin_reply: rev.adminReply ?? null,
-        status: rev.status,
-        kind: rev.kind,
-        created_at: rev.createdAt,
-      }))
-    );
-
-    await supabase.from('support_tickets').insert(
-      mem.tickets.map((t) => ({
-        ticket_number: t.ticketNumber,
-        customer_name: t.customerName,
-        customer_contact: t.customerContact,
-        subject: t.subject,
-        category: t.category,
-        priority: t.priority,
-        status: t.status,
-        messages: t.messages,
-        created_at: t.createdAt,
-        updated_at: t.updatedAt,
-      }))
-    );
-
-    await supabase.from('traffic_stats').insert(
-      mem.trafficStats.map((t) => ({
-        stat_date: t.date,
-        visits: t.visits,
-        unique_visitors: t.uniqueVisitors,
-        page_views: t.pageViews,
-        orders_count: t.ordersCount,
-        revenue: t.revenue,
-      }))
-    );
+    await Promise.all([
+      recordAuditLog({
+        actorName,
+        actorRole: 'super_admin',
+        action: 'RESET_CLEAN_STRUCTURE',
+        resourceType: 'all',
+        summary: 'پاکسازی داده‌های نمونه و بازنشانی پایگاه داده به ساختار پایه تمیز',
+        ipAddress,
+      }),
+      recordSystemLog({
+        level: 'info',
+        source: 'db',
+        message: 'پایگاه داده به ساختار پایه تمیز (بدون داده نمونه) بازنشانی شد.',
+      }),
+    ]);
 
     return { ok: true, source: 'supabase' };
   } catch {
     return {
       ok: false,
-      source: 'supabase',
-      error: 'خطا در همگام‌سازی جداول تکمیلی در Supabase.',
+      source: 'error',
+      error: 'خطای غیرمنتظره هنگام پاکسازی جداول در Supabase.',
     };
   }
 }
 
+export async function seedFullEnterpriseDatabase(): Promise<{
+  ok: boolean;
+  source: 'supabase' | 'error';
+  error?: string;
+}> {
+  return resetEnterpriseToCleanStructure('admin', '127.0.0.1');
+}
+
 export function buildPublicWorkspaceSummary(
-  store: EnterpriseMemoryState,
+  store: EnterpriseMemoryState & { dbConnected?: boolean; dbError?: string },
   extra: Pick<EnterpriseWorkspacePayload, 'adminUsers' | 'sessions'>
 ): EnterpriseWorkspacePayload {
   return {
+    dbConnected: store.dbConnected,
+    dbError: store.dbError,
     orders: store.orders,
     customers: store.customers,
     pages: store.pages,

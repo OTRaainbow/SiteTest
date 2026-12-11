@@ -10,6 +10,7 @@ import {
   recordAuditLog,
   recordSystemLog,
   restoreBackupById,
+  saveEnterpriseOpsState,
 } from '@/lib/enterpriseService';
 
 export const dynamic = 'force-dynamic';
@@ -61,24 +62,25 @@ export async function POST(request: Request) {
       retentionCount?: number;
     } | null;
 
-    const mem = getMutableEnterpriseState();
+    const store = await getEnterpriseStore();
 
     if (body?.action === 'schedule') {
-      mem.backupSchedule = {
-        ...mem.backupSchedule,
+      const nextSchedule = {
+        ...store.backupSchedule,
         enabled: Boolean(body.enabled),
-        frequency: body.frequency === 'weekly' ? 'weekly' : 'daily',
+        frequency: (body.frequency === 'weekly' ? 'weekly' : 'daily') as 'daily' | 'weekly',
         retentionCount: Math.max(3, Math.min(30, Math.round(Number(body.retentionCount || 14)))),
       };
+      await saveEnterpriseOpsState({ backupSchedule: nextSchedule });
       await recordAuditLog({
         actorName: auth.session.username,
         actorRole: auth.session.role,
         action: 'UPDATE_BACKUP_SCHEDULE',
         resourceType: 'backups',
-        summary: `تنظیم زمان‌بندی بکاپ خودکار (${mem.backupSchedule.frequency})`,
+        summary: `تنظیم زمان‌بندی بکاپ خودکار (${nextSchedule.frequency})`,
         ipAddress: auth.ip,
       });
-      return NextResponse.json({ ok: true, backupSchedule: mem.backupSchedule }, { status: 200 });
+      return NextResponse.json({ ok: true, backupSchedule: nextSchedule }, { status: 200 });
     }
 
     const res = await createFullBackupSnapshot({

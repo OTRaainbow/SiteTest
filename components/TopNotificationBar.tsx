@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { X, Phone, User } from 'lucide-react';
 import type { AnnouncementSettings } from '@/types/cms';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
+import { CLEAN_BASE_SITE_CONFIG } from '@/data/defaultConfig';
 
 interface TopNotificationBarProps {
   announcement?: AnnouncementSettings;
@@ -12,8 +12,8 @@ interface TopNotificationBarProps {
 }
 
 export const TopNotificationBar: React.FC<TopNotificationBarProps> = ({
-  announcement = DEFAULT_SITE_CONFIG.announcement,
-  contactPhone = DEFAULT_SITE_CONFIG.brand.contactPhone,
+  announcement = CLEAN_BASE_SITE_CONFIG.announcement,
+  contactPhone = CLEAN_BASE_SITE_CONFIG.brand.contactPhone,
   onOpenAuth,
 }) => {
   const [dismissed, setDismissed] = useState(false);

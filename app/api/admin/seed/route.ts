@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { requireAdminSession } from '@/lib/adminGuard';
-import { recordAuditLog, seedFullEnterpriseDatabase } from '@/lib/enterpriseService';
+import { resetEnterpriseToCleanStructure } from '@/lib/enterpriseService';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,22 +10,16 @@ export async function POST(request: Request) {
     const auth = await requireAdminSession(request);
     if (!auth.ok) return auth.response;
 
-    const result = await seedFullEnterpriseDatabase();
+    const result = await resetEnterpriseToCleanStructure(
+      auth.session.username,
+      auth.ip
+    );
     if (!result.ok) {
       return NextResponse.json(
-        { error: result.error || 'خطا در بازنشانی داده‌های پیش‌فرض.' },
+        { error: result.error || 'خطا در بازنشانی پایگاه داده به ساختار پایه.' },
         { status: 400 }
       );
     }
-
-    await recordAuditLog({
-      actorName: auth.session.username,
-      actorRole: auth.session.role,
-      action: 'SEED_DATABASE',
-      resourceType: 'all',
-      summary: 'همگام‌سازی و بارگذاری کامل داده‌های اولیه در پایگاه داده',
-      ipAddress: auth.ip,
-    });
 
     try {
       revalidatePath('/', 'layout');

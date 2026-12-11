@@ -150,20 +150,21 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     }
   };
 
-  const handleSeedDatabase = async () => {
+  const handleResetToCleanStructure = async () => {
     setBusy(true);
     try {
       const res = await fetch('/api/admin/seed', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        onToast('error', 'خطا در اجرای Seed دیتابیس.');
+        onToast('error', data.error || 'خطا در پاکسازی و بازنشانی دیتابیس.');
         return;
       }
       setConfirmSeed(false);
       await onReloadWorkspace();
-      onToast('success', 'تمام جداول، محصولات، سفارش‌ها و داده‌های نمونه با موفقیت بارگذاری شدند.');
+      onToast('success', 'پایگاه داده به ساختار پایه تمیز (بدون داده نمونه) بازنشانی شد.');
     } finally {
       setBusy(false);
     }
@@ -253,75 +254,81 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           نسخه‌های پشتیبان و تاریخچه بازیابی ({backups.length})
         </h3>
         <div className="divide-y divide-[var(--hairline)]">
-          {backups.map((bk) => (
-            <div key={bk.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="font-semibold">
-                  {bk.label} ·{' '}
-                  <span className="font-mono-tech text-[var(--ink-muted)]">
-                    {Math.round(bk.sizeBytes / 1024)} KB
-                  </span>
-                </div>
-                <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                  {bk.trigger} · توسط {bk.createdBy} · {new Date(bk.createdAt).toLocaleString('fa-IR')}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadBackup(bk.id)}
-                  className="min-h-[34px] px-3 rounded border border-[var(--hairline)] bg-[var(--pedestal)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>دانلود JSON</span>
-                </button>
-                {confirmRestoreId === bk.id ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleRestoreBackup(bk.id)}
-                      className="min-h-[34px] px-3 rounded bg-amber-600 text-white font-bold cursor-pointer"
-                    >
-                      تایید بازگردانی کل داده‌ها
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmRestoreId(null)}
-                      className="min-h-[34px] px-2 rounded border border-[var(--hairline)] cursor-pointer"
-                    >
-                      لغو
-                    </button>
+          {backups.length === 0 ? (
+            <div className="py-6 text-center text-[var(--ink-muted)]">
+              هنوز نسخه پشتیبانی در پایگاه داده ثبت نشده است.
+            </div>
+          ) : (
+            backups.map((bk) => (
+              <div key={bk.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold">
+                    {bk.label} ·{' '}
+                    <span className="font-mono-tech text-[var(--ink-muted)]">
+                      {Math.round(bk.sizeBytes / 1024)} KB
+                    </span>
                   </div>
-                ) : (
+                  <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                    {bk.trigger} · توسط {bk.createdBy} · {new Date(bk.createdAt).toLocaleString('fa-IR')}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setConfirmRestoreId(bk.id)}
-                    className="min-h-[34px] px-3 rounded border border-[var(--hairline)] inline-flex items-center gap-1 cursor-pointer"
+                    onClick={() => handleDownloadBackup(bk.id)}
+                    className="min-h-[34px] px-3 rounded border border-[var(--hairline)] bg-[var(--pedestal)] inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>بازیابی</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>دانلود JSON</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleDeleteBackup(bk.id)}
-                  className="p-2 text-[var(--ink-muted)] hover:text-red-500 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                  {confirmRestoreId === bk.id ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRestoreBackup(bk.id)}
+                        className="min-h-[34px] px-3 rounded bg-amber-600 text-white font-bold cursor-pointer"
+                      >
+                        تایید بازگردانی کل داده‌ها
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRestoreId(null)}
+                        className="min-h-[34px] px-2 rounded border border-[var(--hairline)] cursor-pointer"
+                      >
+                        لغو
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRestoreId(bk.id)}
+                      className="min-h-[34px] px-3 rounded border border-[var(--hairline)] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>بازیابی</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBackup(bk.id)}
+                    className="p-2 text-[var(--ink-muted)] hover:text-red-500 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
 
-      {/* Supabase PostgreSQL Schema & One-Click Seed */}
+      {/* Supabase PostgreSQL Schema & Clean Reset */}
       <div className="bg-[var(--surface)] border border-[var(--hairline)] rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--hairline)]">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-[var(--accent)]" />
-            <h3 className="text-sm font-bold">اسکیمای SQL پروژه Supabase و Seed تک‌کلیکی</h3>
+            <h3 className="text-sm font-bold">اسکیمای SQL پروژه Supabase و بازنشانی به ساختار پایه</h3>
           </div>
           <span className="text-[11px] font-mono-tech text-[var(--ink-muted)]">
             {supabaseConnected ? (tablesReady ? 'Supabase Active' : 'Needs SQL Schema') : dataSource}
@@ -356,9 +363,11 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <div>
-            <div className="font-bold">بارگذاری داده‌های جامع آزمایشی و حسابداری (One-Click Seed)</div>
+            <div className="font-bold">
+              پاکسازی داده‌های نمونه و بازنشانی به ساختار پایه (Reset to Clean Structure)
+            </div>
             <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-              محصولات، سفارش‌ها، مشتریان، برگه‌ها، مقالات، کدهای تخفیف و نمودار ترافیک را در جداول ثبت می‌کند.
+              محصولات، سفارش‌ها، مشتریان، بنرها، برگه‌ها و داده‌های آزمایشی را پاک می‌کند و فقط برند، منوها، دسته‌بندی‌ها و حساب‌های مدیران را نگه می‌دارد.
             </div>
           </div>
 
@@ -367,10 +376,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
               <button
                 type="button"
                 disabled={busy}
-                onClick={handleSeedDatabase}
-                className="min-h-[40px] px-4 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] font-bold cursor-pointer"
+                onClick={handleResetToCleanStructure}
+                className="min-h-[40px] px-4 rounded-lg bg-red-600 text-white font-bold cursor-pointer"
               >
-                تایید اجرای Seed کامل
+                تایید پاکسازی و بازنشانی کامل
               </button>
               <button
                 type="button"
@@ -384,10 +393,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
             <button
               type="button"
               onClick={() => setConfirmSeed(true)}
-              className="min-h-[40px] px-4 rounded-lg border border-[var(--hairline)] bg-[var(--pedestal)] hover:bg-[var(--canvas)] inline-flex items-center gap-1.5 font-semibold cursor-pointer"
+              className="min-h-[40px] px-4 rounded-lg border border-red-600/35 text-red-700 dark:text-red-300 bg-red-500/5 hover:bg-red-500/10 inline-flex items-center gap-1.5 font-semibold cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>اجرای Seed کامل پایگاه داده</span>
+              <span>بازنشانی به ساختار پایه تمیز</span>
             </button>
           )}
         </div>

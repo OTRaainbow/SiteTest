@@ -1,9 +1,15 @@
-export const SUPABASE_SCHEMA_SQL = `-- Molino Paint Store & Enterprise Admin — Full Supabase Schema Setup
--- Run this SQL script once in your Supabase Dashboard -> SQL Editor
+export const SUPABASE_SCHEMA_SQL = `-- Molino Paint Store & Enterprise Admin — Full Supabase Schema & Storage Setup
+-- Run this idempotent SQL script once in your Supabase Dashboard -> SQL Editor
 
 CREATE TABLE IF NOT EXISTS public.site_settings (
   id TEXT PRIMARY KEY DEFAULT 'primary',
   config JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.system_settings (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -45,6 +51,7 @@ CREATE TABLE IF NOT EXISTS public.products (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Safe migrations if products table already existed from an earlier version
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS slug TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS subcategory TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS gallery JSONB NOT NULL DEFAULT '[]'::jsonb;
@@ -314,7 +321,9 @@ CREATE TABLE IF NOT EXISTS public.traffic_stats (
   revenue BIGINT NOT NULL DEFAULT 0
 );
 
+-- Enable Row Level Security (All mutations run safely via server-side Service Role Key)
 ALTER TABLE public.site_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
@@ -335,11 +344,110 @@ ALTER TABLE public.content_revisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.backups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.traffic_stats ENABLE ROW LEVEL SECURITY;
 
+-- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_products_sort_order ON public.products (sort_order ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_products_category_slug ON public.products (category_slug);
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON public.orders (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON public.orders (status);
 CREATE INDEX IF NOT EXISTS idx_customers_phone ON public.customers (phone);
+CREATE INDEX IF NOT EXISTS idx_cms_pages_slug ON public.cms_pages (slug);
+CREATE INDEX IF NOT EXISTS idx_blog_posts_slug ON public.blog_posts (slug);
+CREATE INDEX IF NOT EXISTS idx_discounts_code ON public.discounts (code);
+CREATE INDEX IF NOT EXISTS idx_product_reviews_prod ON public.product_reviews (product_id, status);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON public.support_tickets (status);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON public.admin_sessions (expires_at);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON public.audit_logs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_system_logs_created_at ON public.system_logs (created_at DESC);
+
+-- Automatic updated_at Trigger Function
+CREATE OR REPLACE FUNCTION public.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = NOW();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_site_settings_updated_at ON public.site_settings;
+CREATE TRIGGER trg_site_settings_updated_at
+  BEFORE UPDATE ON public.site_settings
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_system_settings_updated_at ON public.system_settings;
+CREATE TRIGGER trg_system_settings_updated_at
+  BEFORE UPDATE ON public.system_settings
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_products_updated_at ON public.products;
+CREATE TRIGGER trg_products_updated_at
+  BEFORE UPDATE ON public.products
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_orders_updated_at ON public.orders;
+CREATE TRIGGER trg_orders_updated_at
+  BEFORE UPDATE ON public.orders
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_cms_pages_updated_at ON public.cms_pages;
+CREATE TRIGGER trg_cms_pages_updated_at
+  BEFORE UPDATE ON public.cms_pages
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_blog_posts_updated_at ON public.blog_posts;
+CREATE TRIGGER trg_blog_posts_updated_at
+  BEFORE UPDATE ON public.blog_posts
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_support_tickets_updated_at ON public.support_tickets;
+CREATE TRIGGER trg_support_tickets_updated_at
+  BEFORE UPDATE ON public.support_tickets
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_admin_auth_updated_at ON public.admin_auth;
+CREATE TRIGGER trg_admin_auth_updated_at
+  BEFORE UPDATE ON public.admin_auth
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- Supabase Storage Bucket & Public Read Policy for Media Library
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'molino-media',
+  'molino-media',
+  TRUE,
+  5242880,
+  ARRAY['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS "Public read access for molino-media" ON storage.objects;
+CREATE POLICY "Public read access for molino-media"
+  ON storage.objects FOR SELECT
+  USING (bucket_id = 'molino-media');
 `;
+
+export const SUPABASE_TABLE_NAMES = [
+  'site_settings',
+  'system_settings',
+  'products',
+  'customers',
+  'orders',
+  'cms_pages',
+  'blog_posts',
+  'faqs',
+  'media_assets',
+  'discounts',
+  'seo_redirects',
+  'product_reviews',
+  'support_tickets',
+  'admin_auth',
+  'admin_users',
+  'admin_sessions',
+  'audit_logs',
+  'system_logs',
+  'content_revisions',
+  'backups',
+  'traffic_stats',
+] as const;

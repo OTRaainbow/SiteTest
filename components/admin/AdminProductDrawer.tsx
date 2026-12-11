@@ -12,6 +12,7 @@ import { STUDIO_MEDIA } from '@/data/products';
 
 interface AdminProductDrawerProps {
   isOpen: boolean;
+  token?: string | null;
   initialProduct: Product | null;
   categories: CategoryItem[];
   saving: boolean;
@@ -30,6 +31,7 @@ const STUDIO_PRESETS = [
 
 export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
   isOpen,
+  token,
   initialProduct,
   categories,
   saving,
@@ -98,6 +100,7 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
       : [{ name: 'سفید یخچالی', hex: '#F6F6F4', ral: 'RAL 9010' }]
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   if (!isOpen) return null;
 
@@ -108,16 +111,47 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
       setFormError('فرمت فایل باید PNG، JPG، WEBP یا GIF باشد.');
       return;
     }
-    if (file.size > 900 * 1024) {
-      setFormError('حجم تصویر آپلودی باید کمتر از ۹۰۰ کیلوبایت باشد.');
+    if (file.size > 4.5 * 1024 * 1024) {
+      setFormError('حجم تصویر آپلودی باید کمتر از ۴.۵ مگابایت باشد.');
       return;
     }
     setFormError(null);
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImage(reader.result);
-        setVisualVariant('photo');
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+      setVisualVariant('photo');
+
+      if (!token) {
+        setImage(dataUrl);
+        return;
+      }
+
+      setUploadingImage(true);
+      try {
+        const res = await fetch('/api/admin/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            dataUrl,
+            folder: 'products',
+            fileName: file.name,
+            altText: title.trim() || file.name.replace(/\.[^.]+$/, ''),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { url?: string };
+        if (res.ok && data.url) {
+          setImage(data.url);
+        } else {
+          setImage(dataUrl);
+        }
+      } catch {
+        setImage(dataUrl);
+      } finally {
+        setUploadingImage(false);
       }
     };
     reader.readAsDataURL(file);
@@ -466,10 +500,11 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
                     />
                     <label className="min-h-[44px] px-4 rounded-lg border border-[var(--hairline)] bg-[var(--pedestal)] hover:bg-[var(--canvas)] inline-flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer whitespace-nowrap">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>آپلود فایل</span>
+                      <span>{uploadingImage ? 'در حال آپلود...' : 'آپلود فایل'}</span>
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploadingImage}
                         onChange={handleImageFileChange}
                         className="sr-only"
                       />

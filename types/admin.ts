@@ -395,6 +395,9 @@ export interface SystemHealthSnapshot {
   supabaseConfigured: boolean;
   supabaseConnected: boolean;
   dbLatencyMs: number | null;
+  storageBucketReady: boolean;
+  storageBucketName: string;
+  tableStatus: Record<string, { ready: boolean; count: number }>;
   tableCounts: Record<string, number>;
   appUrl: string;
   sslStatus: 'valid' | 'not-https' | 'local';
@@ -408,7 +411,46 @@ export interface SystemHealthSnapshot {
   cacheClearedAt?: string;
 }
 
+export interface WebsiteConnectivityStatus {
+  ok: boolean;
+  connected: boolean;
+  tablesReady: boolean;
+  settingsPresent: boolean;
+  latencyMs: number | null;
+  checkedAt: string;
+  counts: {
+    products: number;
+    pages: number;
+    blogPosts: number;
+    activeDiscounts: number;
+  };
+  error?: string;
+}
+
+export interface PanelConnectivityStatus {
+  ok: boolean;
+  connected: boolean;
+  readOk: boolean;
+  writeOk: boolean | null;
+  tablesReadyCount: number;
+  totalTables: number;
+  storageBucketReady: boolean;
+  latencyMs: number | null;
+  writeLatencyMs: number | null;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface ConnectivityReport {
+  overall: 'connected' | 'degraded' | 'disconnected';
+  website: WebsiteConnectivityStatus;
+  panel: PanelConnectivityStatus;
+  checkedAt: string;
+}
+
 export interface EnterpriseWorkspacePayload {
+  dbConnected?: boolean;
+  dbError?: string;
   orders: OrderRecord[];
   customers: CustomerRecord[];
   pages: CmsPageRecord[];

@@ -13,6 +13,7 @@ import {
   getSessionContext,
   hasPermission,
   listActiveSessions,
+  recordAdminLoginMeta,
   recordLoginAttempt,
   revokeAdminSession,
   terminateSessionByPrefix,
@@ -159,6 +160,7 @@ export async function POST(request: Request) {
       }
 
       recordLoginAttempt(ip, true);
+      await recordAdminLoginMeta(result.user.username, ip);
       const token = await createAdminSession({
         user: result.user,
         ipAddress: ip,

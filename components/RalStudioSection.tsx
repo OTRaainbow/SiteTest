@@ -3,7 +3,6 @@
 import React, { useState } from 'react';
 import { Calculator, Palette, ArrowLeft, Check, Copy, Code2 } from 'lucide-react';
 import type { ColorPaletteSwatch } from '@/types/cms';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
 
 interface RalStudioSectionProps {
   palettes?: ColorPaletteSwatch[];
@@ -13,7 +12,7 @@ interface RalStudioSectionProps {
 }
 
 export const RalStudioSection: React.FC<RalStudioSectionProps> = ({
-  palettes = DEFAULT_SITE_CONFIG.ralPalettes,
+  palettes = [],
   onSelectCategory,
   onOpenColorPicker,
   onOpenCodeModal,
@@ -23,11 +22,7 @@ export const RalStudioSection: React.FC<RalStudioSectionProps> = ({
   const [calcCoats, setCalcCoats] = useState<number>(2);
   const [surfaceFactor, setSurfaceFactor] = useState<number>(12);
 
-  const safePalettes =
-    palettes.length > 0 ? palettes : DEFAULT_SITE_CONFIG.ralPalettes;
-  const [activeSwatchIdx, setActiveSwatchIdx] = useState<number>(
-    Math.min(5, safePalettes.length - 1)
-  );
+  const [activeSwatchIdx, setActiveSwatchIdx] = useState<number>(0);
   const [copiedRal, setCopiedRal] = useState(false);
 
   const wallArea = Math.max(0, calcLength) * Math.max(0, calcHeight);
@@ -35,10 +30,12 @@ export const RalStudioSection: React.FC<RalStudioSectionProps> = ({
   const litersNeeded = totalArea / surfaceFactor;
   const recommendedGallons = Math.max(1, Math.ceil(litersNeeded / 4));
 
-  const safeIndex = activeSwatchIdx < safePalettes.length ? activeSwatchIdx : 0;
-  const activeSwatch = safePalettes[safeIndex] || safePalettes[0];
+  const hasPalettes = palettes.length > 0;
+  const safeIndex = hasPalettes && activeSwatchIdx < palettes.length ? activeSwatchIdx : 0;
+  const activeSwatch = hasPalettes ? palettes[safeIndex] : null;
 
   const handleCopyRal = () => {
+    if (!activeSwatch) return;
     navigator.clipboard.writeText(
       `${activeSwatch.name} (${activeSwatch.ral}) - ${activeSwatch.hex}`
     );
@@ -71,9 +68,7 @@ export const RalStudioSection: React.FC<RalStudioSectionProps> = ({
           </button>
         </div>
 
-        {/* Side-by-Side Split on Tablets & Desktops (md:grid-cols-12) */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 items-stretch">
-          {/* Paint Coverage Calculator (7 cols on tablet/desktop) */}
           <div className="md:col-span-7 bg-[var(--surface)] border border-[var(--hairline)] rounded-xl p-5 sm:p-6 lg:p-8 flex flex-col justify-between gap-6">
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-muted)]">
@@ -164,7 +159,6 @@ export const RalStudioSection: React.FC<RalStudioSectionProps> = ({
               </div>
             </div>
 
-            {/* Calculation Summary Bar */}
             <div className="p-4 sm:p-5 bg-[var(--pedestal)] border border-[var(--hairline)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="text-xs text-[var(--ink-muted)] tabular-nums">
@@ -197,91 +191,104 @@ export const RalStudioSection: React.FC<RalStudioSectionProps> = ({
             </div>
           </div>
 
-          {/* Inline RAL Shade Studio Card (5 cols on tablet/desktop) */}
           <div className="md:col-span-5 bg-[var(--surface)] border border-[var(--hairline)] rounded-xl p-5 sm:p-6 lg:p-8 flex flex-col justify-between gap-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-muted)]">
                 <Palette className="w-4 h-4 text-[var(--ink)]" />
                 <span>کالیته سریع RAL</span>
               </div>
-              <button
-                onClick={onOpenColorPicker}
-                className="min-h-[36px] px-2 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
-              >
-                شبیه‌ساز تمام‌صفحه
-              </button>
+              {activeSwatch && (
+                <button
+                  onClick={onOpenColorPicker}
+                  className="min-h-[36px] px-2 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  شبیه‌ساز تمام‌صفحه
+                </button>
+              )}
             </div>
 
-            {/* Architectural Color Sample Card */}
-            <div
-              className="flex-1 min-h-[160px] rounded-xl border border-[var(--hairline)] p-4 sm:p-5 flex flex-col justify-between transition-colors duration-300"
-              style={{ backgroundColor: activeSwatch.hex }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`font-mono-tech text-xs font-semibold px-2.5 py-1 rounded ${
-                    activeSwatch.lrv > 55
-                      ? 'bg-black/10 text-black'
-                      : 'bg-white/15 text-white'
-                  }`}
-                  dir="ltr"
+            {activeSwatch ? (
+              <>
+                <div
+                  className="flex-1 min-h-[160px] rounded-xl border border-[var(--hairline)] p-4 sm:p-5 flex flex-col justify-between transition-colors duration-300"
+                  style={{ backgroundColor: activeSwatch.hex }}
                 >
-                  {activeSwatch.ral}
-                </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`font-mono-tech text-xs font-semibold px-2.5 py-1 rounded ${
+                        activeSwatch.lrv > 55
+                          ? 'bg-black/10 text-black'
+                          : 'bg-white/15 text-white'
+                      }`}
+                      dir="ltr"
+                    >
+                      {activeSwatch.ral}
+                    </span>
 
-                <button
-                  onClick={handleCopyRal}
-                  className={`inline-flex items-center gap-1 min-h-[34px] text-[11px] font-medium px-3 py-1 rounded transition-colors cursor-pointer ${
-                    activeSwatch.lrv > 55
-                      ? 'bg-black/10 text-black hover:bg-black/20'
-                      : 'bg-white/15 text-white hover:bg-white/25'
-                  }`}
-                >
-                  {copiedRal ? (
-                    <>
-                      <Check className="w-3 h-3" />
-                      <span>کپی شد</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" />
-                      <span>کپی کد</span>
-                    </>
-                  )}
-                </button>
-              </div>
+                    <button
+                      onClick={handleCopyRal}
+                      className={`inline-flex items-center gap-1 min-h-[34px] text-[11px] font-medium px-3 py-1 rounded transition-colors cursor-pointer ${
+                        activeSwatch.lrv > 55
+                          ? 'bg-black/10 text-black hover:bg-black/20'
+                          : 'bg-white/15 text-white hover:bg-white/25'
+                      }`}
+                    >
+                      {copiedRal ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>کپی شد</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>کپی کد</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
 
-              <div className="bg-[var(--surface)]/92 backdrop-blur-xs rounded-lg p-3 border border-[var(--hairline)]">
+                  <div className="bg-[var(--surface)]/92 backdrop-blur-xs rounded-lg p-3 border border-[var(--hairline)]">
+                    <div className="text-xs font-bold text-[var(--ink)]">
+                      {activeSwatch.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                      {activeSwatch.finish} · LRV {activeSwatch.lrv}%
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+                  {palettes.map((swatch, idx) => (
+                    <button
+                      key={`${swatch.ral}-${idx}`}
+                      onClick={() => setActiveSwatchIdx(idx)}
+                      aria-label={`پیش‌نمایش ${swatch.name}`}
+                      title={`${swatch.name} (${swatch.ral})`}
+                      className="p-1 cursor-pointer shrink-0"
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-full border transition-transform block ${
+                          safeIndex === idx
+                            ? 'ring-2 ring-[var(--ink)] ring-offset-2 ring-offset-[var(--surface)] scale-105 border-transparent'
+                            : 'border-black/15 dark:border-white/20 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: swatch.hex }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 min-h-[180px] rounded-xl border border-dashed border-[var(--hairline)] bg-[var(--pedestal)]/50 p-6 flex flex-col items-center justify-center text-center gap-2">
+                <Palette className="w-6 h-6 text-[var(--ink-muted)]" />
                 <div className="text-xs font-bold text-[var(--ink)]">
-                  {activeSwatch.name}
+                  هنوز فام رنگی RAL در پایگاه داده ثبت نشده است
                 </div>
-                <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                  {activeSwatch.finish} · LRV {activeSwatch.lrv}%
-                </div>
+                <p className="text-[11px] text-[var(--ink-muted)] max-w-xs leading-relaxed">
+                  فام‌های استاندارد RAL مورد نظر خود را از بخش مدیریت محتوا در پنل مدیریت اضافه کنید.
+                </p>
               </div>
-            </div>
-
-            {/* Touch-Sized Swatch Selector Row */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-              {safePalettes.map((swatch, idx) => (
-                <button
-                  key={`${swatch.ral}-${idx}`}
-                  onClick={() => setActiveSwatchIdx(idx)}
-                  aria-label={`پیش‌نمایش ${swatch.name}`}
-                  title={`${swatch.name} (${swatch.ral})`}
-                  className="p-1 cursor-pointer shrink-0"
-                >
-                  <span
-                    className={`w-8 h-8 rounded-full border transition-transform block ${
-                      safeIndex === idx
-                        ? 'ring-2 ring-[var(--ink)] ring-offset-2 ring-offset-[var(--surface)] scale-105 border-transparent'
-                        : 'border-black/15 dark:border-white/20 hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: swatch.hex }}
-                  />
-                </button>
-              ))}
-            </div>
+            )}
           </div>
         </div>
       </div>

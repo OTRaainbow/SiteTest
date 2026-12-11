@@ -87,22 +87,57 @@ export const ContentCmsView: React.FC<ContentCmsViewProps> = ({
       onToast('error', 'فرمت لوگو باید PNG، JPG، WEBP یا GIF باشد.');
       return;
     }
-    if (file.size > 600 * 1024) {
-      onToast('error', 'حجم تصویر لوگو باید کمتر از ۶۰۰ کیلوبایت باشد.');
+    if (file.size > 4.5 * 1024 * 1024) {
+      onToast('error', 'حجم تصویر لوگو باید کمتر از ۴.۵ مگابایت باشد.');
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateConfig((prev) => ({
-          ...prev,
-          brand: {
-            ...prev.brand,
-            logoUrl: reader.result as string,
-            logoMode: prev.brand.logoMode === 'wordmark' ? 'both' : prev.brand.logoMode,
-          },
-        }));
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+      let resolvedUrl = dataUrl;
+
+      if (token) {
+        try {
+          const res = await fetch('/api/admin/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              dataUrl,
+              folder: 'branding',
+              fileName: file.name,
+              altText: config.brand.logoAlt || config.brand.siteName,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            url?: string;
+            storageBacked?: boolean;
+          };
+          if (res.ok && data.url) {
+            resolvedUrl = data.url;
+            onToast(
+              'success',
+              data.storageBacked
+                ? 'لوگو در Supabase Storage ذخیره شد. برای اعمال نهایی روی دکمه ذخیره تغییرات کلیک کنید.'
+                : 'لوگو آماده شد. برای اعمال نهایی روی دکمه ذخیره تغییرات کلیک کنید.'
+            );
+          }
+        } catch {
+          // keep dataUrl fallback
+        }
       }
+
+      updateConfig((prev) => ({
+        ...prev,
+        brand: {
+          ...prev.brand,
+          logoUrl: resolvedUrl,
+          logoMode: prev.brand.logoMode === 'wordmark' ? 'both' : prev.brand.logoMode,
+        },
+      }));
     };
     reader.readAsDataURL(file);
   };

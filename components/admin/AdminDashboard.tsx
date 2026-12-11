@@ -28,17 +28,21 @@ import {
   X,
   Plus,
   Languages,
+  RefreshCw,
+  AlertTriangle,
+  Activity,
 } from 'lucide-react';
 import type { Product, SiteConfig, StorefrontPayload } from '@/types/cms';
 import type {
   AdminPermissionKey,
   AdminRoleKey,
+  ConnectivityReport,
   CronJobRecord,
   EnterpriseWorkspacePayload,
   SystemHealthSnapshot,
   SystemLogRecord,
 } from '@/types/admin';
-import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
+import { CLEAN_BASE_SITE_CONFIG } from '@/data/defaultConfig';
 import { AdminAuthGate, type AuthStatusInfo } from './AdminAuthGate';
 import { AdminProductDrawer } from './AdminProductDrawer';
 import { AdminCommandModal } from './AdminCommandModal';
@@ -143,6 +147,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [dataSource, setDataSource] = useState<string>(initialStorefront.source);
   const [workspace, setWorkspace] = useState<EnterpriseWorkspacePayload | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthSnapshot | null>(null);
+  const [connectivity, setConnectivity] = useState<ConnectivityReport | null>(null);
+  const [verifyingConnectivity, setVerifyingConnectivity] = useState(false);
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -175,6 +181,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       storefront: StorefrontPayload;
       workspace: EnterpriseWorkspacePayload;
       systemHealth: SystemHealthSnapshot | null;
+      connectivity?: ConnectivityReport | null;
       user: ActiveAdminUser;
     };
 
@@ -183,6 +190,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setDataSource(data.storefront.source);
     setWorkspace(data.workspace);
     setSystemHealth(data.systemHealth);
+    if (data.connectivity !== undefined) {
+      setConnectivity(data.connectivity);
+    }
     setCurrentUser(data.user);
     setAuthStatus((prev) => ({
       ...prev,
@@ -228,6 +238,81 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [token]);
+
+  // Silent polling every 45s for dual-path DB connectivity verification
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const res = await fetch('/api/admin/connectivity', {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          if (active) setToken(null);
+          return;
+        }
+        if (!res.ok) return;
+        const data = (await res.json()) as ConnectivityReport;
+        if (active) setConnectivity(data);
+      } catch {
+        // Keep last state on transient network glitch; user can run manual verify
+      }
+    };
+    const timer = setInterval(poll, 45000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [token]);
+
+  const handleVerifyConnectivity = useCallback(async () => {
+    if (!token) return;
+    setVerifyingConnectivity(true);
+    try {
+      const res = await fetch('/api/admin/connectivity', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as
+        | {
+            connectivity?: ConnectivityReport;
+            systemHealth?: SystemHealthSnapshot | null;
+            error?: string;
+          }
+        | null;
+      if (!res.ok || !data?.connectivity) {
+        showToast('error', data?.error || 'بررسی اتصال دوطرفه پایگاه داده ناموفق بود.');
+        return;
+      }
+      setConnectivity(data.connectivity);
+      if (data.systemHealth) {
+        setSystemHealth(data.systemHealth);
+      }
+      if (data.connectivity.overall === 'connected') {
+        showToast(
+          'success',
+          lang === 'fa'
+            ? 'اتصال وب‌سایت و پنل به پایگاه داده و تست خواندن/نوشتن با موفقیت تایید شد.'
+            : 'Website & Panel database read/write connectivity verified.'
+        );
+      } else {
+        showToast(
+          'error',
+          lang === 'fa'
+            ? 'اتصال پایگاه داده کامل نیست؛ جزئیات خطا را در نوار وضعیت یا بخش سیستم بررسی کنید.'
+            : 'Database connectivity is degraded or disconnected.'
+        );
+      }
+    } finally {
+      setVerifyingConnectivity(false);
+    }
+  }, [token, lang, showToast]);
 
   const updateConfig = useCallback((updater: (prev: SiteConfig) => SiteConfig) => {
     setConfig((prev) => updater(prev));
@@ -572,8 +657,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     : 'داشبورد'}
                 </h1>
                 <div className="text-[11px] text-[var(--ink-muted)] truncate hidden sm:block">
-                  {dataSource === 'supabase' ? 'Supabase PostgreSQL' : 'Preview Mode'} ·{' '}
-                  {currentUser?.displayName || 'Admin'}
+                  {dataSource === 'supabase'
+                    ? 'Supabase PostgreSQL'
+                    : lang === 'fa'
+                    ? 'خطای اتصال به دیتابیس'
+                    : 'Database Disconnected'}{' '}
+                  · {currentUser?.displayName || 'Admin'}
                 </div>
               </div>
             </div>
@@ -736,6 +825,125 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </div>
           </div>
+
+          {/* Persistent Dual-Path Database Connectivity Status Bar */}
+          <div className="border-t border-[var(--hairline)] px-4 sm:px-6 py-2 bg-[var(--pedestal)]/50 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+              <div className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+                <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>{lang === 'fa' ? 'پایش اتصال دیتابیس:' : 'DB Connectivity:'}</span>
+              </div>
+
+              <span className="text-[var(--hairline)]" aria-hidden="true">
+                ·
+              </span>
+
+              {/* Website <-> Database */}
+              <div className="inline-flex items-center gap-1.5 tabular-nums">
+                <span className="text-[var(--ink-muted)]">
+                  {lang === 'fa' ? 'وب‌سایت ←→ دیتابیس:' : 'Website ↔ DB:'}
+                </span>
+                {!connectivity ? (
+                  <span className="text-[var(--ink-muted)] font-mono-tech">
+                    {lang === 'fa' ? 'در حال بررسی...' : 'Checking...'}
+                  </span>
+                ) : connectivity.website.ok ? (
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400 font-mono-tech">
+                    {lang === 'fa' ? 'متصل' : 'Connected'} ({connectivity.website.latencyMs ?? 0}ms)
+                  </span>
+                ) : connectivity.website.connected ? (
+                  <span className="font-semibold text-amber-600 dark:text-amber-400 font-mono-tech">
+                    {lang === 'fa' ? 'نیاز به اسکیما' : 'Schema Missing'}
+                  </span>
+                ) : (
+                  <span className="font-semibold text-red-600 dark:text-red-400 font-mono-tech">
+                    {lang === 'fa' ? 'قطع اتصال' : 'Disconnected'}
+                  </span>
+                )}
+              </div>
+
+              <span className="text-[var(--hairline)]" aria-hidden="true">
+                ·
+              </span>
+
+              {/* Panel <-> Database */}
+              <div className="inline-flex items-center gap-1.5 tabular-nums">
+                <span className="text-[var(--ink-muted)]">
+                  {lang === 'fa' ? 'پنل ←→ دیتابیس:' : 'Panel ↔ DB:'}
+                </span>
+                {!connectivity ? (
+                  <span className="text-[var(--ink-muted)] font-mono-tech">
+                    {lang === 'fa' ? 'در حال بررسی...' : 'Checking...'}
+                  </span>
+                ) : connectivity.panel.ok ? (
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400 font-mono-tech">
+                    {lang === 'fa' ? 'متصل' : 'Connected'} ({connectivity.panel.latencyMs ?? 0}ms ·{' '}
+                    {connectivity.panel.tablesReadyCount}/{connectivity.panel.totalTables}{' '}
+                    {lang === 'fa' ? 'جدول' : 'tables'}
+                    {connectivity.panel.writeOk === true
+                      ? lang === 'fa'
+                        ? ' · تست نوشتن ✓'
+                        : ' · Write ✓'
+                      : ''}
+                    )
+                  </span>
+                ) : connectivity.panel.connected ? (
+                  <span className="font-semibold text-amber-600 dark:text-amber-400 font-mono-tech">
+                    {lang === 'fa' ? 'ناپایدار' : 'Degraded'} ({connectivity.panel.tablesReadyCount}/
+                    {connectivity.panel.totalTables})
+                  </span>
+                ) : (
+                  <span className="font-semibold text-red-600 dark:text-red-400 font-mono-tech">
+                    {lang === 'fa' ? 'قطع اتصال' : 'Disconnected'}
+                  </span>
+                )}
+              </div>
+
+              {connectivity && (
+                <>
+                  <span className="hidden md:inline text-[var(--hairline)]" aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className={`hidden md:inline font-mono-tech ${
+                      connectivity.panel.storageBucketReady
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    Storage {connectivity.panel.storageBucketReady ? '✓' : '✕'}
+                  </span>
+                  <span className="hidden lg:inline text-[var(--hairline)]" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="hidden lg:inline text-[var(--ink-muted)] font-mono-tech tabular-nums">
+                    {new Date(connectivity.checkedAt).toLocaleTimeString(
+                      lang === 'fa' ? 'fa-IR' : 'en-US'
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={verifyingConnectivity}
+                onClick={handleVerifyConnectivity}
+                className="min-h-[30px] px-2.5 rounded border border-[var(--hairline)] bg-[var(--surface)] hover:bg-[var(--canvas)] inline-flex items-center gap-1.5 font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3 h-3 ${verifyingConnectivity ? 'animate-spin' : ''}`} />
+                <span>{lang === 'fa' ? 'تست لحظه‌ای اتصال' : 'Verify Connection'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('system')}
+                className="min-h-[30px] px-2.5 rounded border border-[var(--hairline)] bg-[var(--surface)] hover:bg-[var(--canvas)] font-semibold text-[var(--accent)] cursor-pointer"
+              >
+                {lang === 'fa' ? 'جزئیات و دیاگنوز' : 'Diagnostics'}
+              </button>
+            </div>
+          </div>
         </header>
 
         {/* Feedback Banner */}
@@ -762,7 +970,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {/* Active Module Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-5">
+          {workspace && workspace.dbConnected === false && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-600/35 bg-red-500/10 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex items-start gap-2.5 text-red-800 dark:text-red-200">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">
+                    {lang === 'fa'
+                      ? 'اتصال کامل به پایگاه داده برقرار نیست — نمایش داده‌ها متوقف شده است'
+                      : 'Database Connection Error — Live Reads Halted'}
+                  </div>
+                  <p className="text-[11px] opacity-90 mt-1">
+                    {workspace.dbError ||
+                      'متغیرهای اتصال Supabase یا جداول پایگاه داده کامل نیستند. هیچ داده آزمایشی جایگزین نمی‌شود.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={verifyingConnectivity}
+                  onClick={handleVerifyConnectivity}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {lang === 'fa' ? 'تلاش مجدد و تست اتصال' : 'Retry & Verify'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('system')}
+                  className="min-h-[38px] px-3.5 rounded-lg border border-red-600/30 bg-[var(--surface)] font-semibold cursor-pointer"
+                >
+                  {lang === 'fa' ? 'مشاهده وضعیت جداول و SQL' : 'View Tables & SQL'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {!workspace ? (
             <div className="bg-[var(--surface)] border border-[var(--hairline)] rounded-xl p-12 text-center text-xs text-[var(--ink-muted)]">
               در حال بارگذاری اطلاعات حسابداری و فضای کاری مدیریت...
@@ -785,7 +1032,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   token={token}
                   currencyLabel={config.storeSettings?.currencyLabel || 'تومان'}
                   products={products}
-                  categories={config.categories || DEFAULT_SITE_CONFIG.categories}
+                  categories={config.categories || CLEAN_BASE_SITE_CONFIG.categories}
                   onOpenCreate={() => {
                     setEditingProduct(null);
                     setIsProductDrawerOpen(true);
@@ -930,9 +1177,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   lang={lang}
                   token={token}
                   systemHealth={systemHealth}
+                  connectivity={connectivity}
+                  verifyingConnectivity={verifyingConnectivity}
                   cronJobs={workspace.cronJobs}
                   systemLogs={workspace.systemLogs}
+                  onVerifyConnectivity={handleVerifyConnectivity}
                   onUpdateSystemData={handleUpdateSystemData}
+                  onReloadWorkspace={handleReloadWorkspace}
                   onToast={showToast}
                 />
               )}
@@ -959,8 +1210,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <AdminProductDrawer
         key={editingProduct ? `edit-${editingProduct.id}` : 'new-product'}
         isOpen={isProductDrawerOpen}
+        token={token}
         initialProduct={editingProduct}
-        categories={config.categories || DEFAULT_SITE_CONFIG.categories}
+        categories={config.categories || CLEAN_BASE_SITE_CONFIG.categories}
         saving={savingProduct}
         onClose={() => {
           setIsProductDrawerOpen(false);

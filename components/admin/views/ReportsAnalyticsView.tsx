@@ -265,19 +265,27 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--hairline)]">
-              {filteredOrders.map((o) => (
-                <tr key={o.id}>
-                  <td className="py-2.5 px-4 font-mono-tech font-bold">{o.orderNumber}</td>
-                  <td className="py-2.5 px-3">{o.customerName}</td>
-                  <td className="py-2.5 px-3">{o.status}</td>
-                  <td className="py-2.5 px-3 font-mono-tech tabular-nums">
-                    {o.discountAmount.toLocaleString('fa-IR')}
-                  </td>
-                  <td className="py-2.5 px-4 text-left font-mono-tech font-bold tabular-nums">
-                    {o.total.toLocaleString('fa-IR')} {currency}
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-[var(--ink-muted)]">
+                    سفارشی در این بازه زمانی یافت نشد.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredOrders.map((o) => (
+                  <tr key={o.id}>
+                    <td className="py-2.5 px-4 font-mono-tech font-bold">{o.orderNumber}</td>
+                    <td className="py-2.5 px-3">{o.customerName}</td>
+                    <td className="py-2.5 px-3">{o.status}</td>
+                    <td className="py-2.5 px-3 font-mono-tech tabular-nums">
+                      {o.discountAmount.toLocaleString('fa-IR')}
+                    </td>
+                    <td className="py-2.5 px-4 text-left font-mono-tech font-bold tabular-nums">
+                      {o.total.toLocaleString('fa-IR')} {currency}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -295,16 +303,24 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--hairline)]">
-              {productPerf.map(({ product, qty, revenue }) => (
-                <tr key={product.id}>
-                  <td className="py-2.5 px-4 font-semibold">{product.title}</td>
-                  <td className="py-2.5 px-3 font-mono-tech">{product.sku}</td>
-                  <td className="py-2.5 px-3 tabular-nums">{qty}</td>
-                  <td className="py-2.5 px-4 text-left font-mono-tech font-bold tabular-nums">
-                    {revenue.toLocaleString('fa-IR')} {currency}
+              {productPerf.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-8 text-center text-[var(--ink-muted)]">
+                    محصولی برای گزارش‌گیری ثبت نشده است.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                productPerf.map(({ product, qty, revenue }) => (
+                  <tr key={product.id}>
+                    <td className="py-2.5 px-4 font-semibold">{product.title}</td>
+                    <td className="py-2.5 px-3 font-mono-tech">{product.sku}</td>
+                    <td className="py-2.5 px-3 tabular-nums">{qty}</td>
+                    <td className="py-2.5 px-4 text-left font-mono-tech font-bold tabular-nums">
+                      {revenue.toLocaleString('fa-IR')} {currency}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -319,17 +335,23 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
             </span>
           </div>
           <div className="divide-y divide-[var(--hairline)] text-xs">
-            {products.map((p) => (
-              <div key={p.id} className="py-2.5 flex items-center justify-between">
-                <div>
-                  <span className="font-semibold">{p.title}</span> ·{' '}
-                  <span className="font-mono-tech text-[var(--ink-muted)]">{p.sku}</span>
-                </div>
-                <div className="font-mono-tech tabular-nums">
-                  {p.stockQty ?? 0} عدد · {(p.price * (p.stockQty ?? 0)).toLocaleString('fa-IR')} {currency}
-                </div>
+            {products.length === 0 ? (
+              <div className="py-8 text-center text-[var(--ink-muted)]">
+                محصولی در انبار ثبت نشده است.
               </div>
-            ))}
+            ) : (
+              products.map((p) => (
+                <div key={p.id} className="py-2.5 flex items-center justify-between">
+                  <div>
+                    <span className="font-semibold">{p.title}</span> ·{' '}
+                    <span className="font-mono-tech text-[var(--ink-muted)]">{p.sku}</span>
+                  </div>
+                  <div className="font-mono-tech tabular-nums">
+                    {p.stockQty ?? 0} عدد · {(p.price * (p.stockQty ?? 0)).toLocaleString('fa-IR')} {currency}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
@@ -368,19 +390,27 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--hairline)]">
-              {workspace.discounts.map((d) => (
-                <tr key={d.id}>
-                  <td className="py-2.5 px-4 font-mono-tech font-bold">{d.code}</td>
-                  <td className="py-2.5 px-3">{d.title}</td>
-                  <td className="py-2.5 px-3 font-mono-tech">
-                    {d.type === 'percent' ? `${d.value}%` : `${d.value.toLocaleString('fa-IR')} ${currency}`}
+              {workspace.discounts.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-[var(--ink-muted)]">
+                    کد تخفیفی تعریف نشده است.
                   </td>
-                  <td className="py-2.5 px-3 font-mono-tech tabular-nums">
-                    {d.usedCount} / {d.maxUses}
-                  </td>
-                  <td className="py-2.5 px-4">{d.isActive ? 'فعال' : 'غیرفعال'}</td>
                 </tr>
-              ))}
+              ) : (
+                workspace.discounts.map((d) => (
+                  <tr key={d.id}>
+                    <td className="py-2.5 px-4 font-mono-tech font-bold">{d.code}</td>
+                    <td className="py-2.5 px-3">{d.title}</td>
+                    <td className="py-2.5 px-3 font-mono-tech">
+                      {d.type === 'percent' ? `${d.value}%` : `${d.value.toLocaleString('fa-IR')} ${currency}`}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono-tech tabular-nums">
+                      {d.usedCount} / {d.maxUses}
+                    </td>
+                    <td className="py-2.5 px-4">{d.isActive ? 'فعال' : 'غیرفعال'}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -399,17 +429,25 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--hairline)]">
-              {workspace.trafficStats.map((t) => (
-                <tr key={t.date}>
-                  <td className="py-2.5 px-4 font-mono-tech">{t.date}</td>
-                  <td className="py-2.5 px-3 font-mono-tech tabular-nums">{t.visits}</td>
-                  <td className="py-2.5 px-3 font-mono-tech tabular-nums">{t.uniqueVisitors}</td>
-                  <td className="py-2.5 px-3 font-mono-tech tabular-nums">{t.pageViews}</td>
-                  <td className="py-2.5 px-4 text-left font-mono-tech tabular-nums font-bold">
-                    {t.revenue.toLocaleString('fa-IR')} {currency}
+              {workspace.trafficStats.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-[var(--ink-muted)]">
+                    آمار ترافیک و بازدید ثبت نشده است.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                workspace.trafficStats.map((t) => (
+                  <tr key={t.date}>
+                    <td className="py-2.5 px-4 font-mono-tech">{t.date}</td>
+                    <td className="py-2.5 px-3 font-mono-tech tabular-nums">{t.visits}</td>
+                    <td className="py-2.5 px-3 font-mono-tech tabular-nums">{t.uniqueVisitors}</td>
+                    <td className="py-2.5 px-3 font-mono-tech tabular-nums">{t.pageViews}</td>
+                    <td className="py-2.5 px-4 text-left font-mono-tech tabular-nums font-bold">
+                      {t.revenue.toLocaleString('fa-IR')} {currency}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireAdminSession } from '@/lib/adminGuard';
-import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import {
+  deleteCustomerRecord,
   getEnterpriseStore,
-  getMutableEnterpriseState,
   recordAuditLog,
   upsertCustomerRecord,
 } from '@/lib/enterpriseService';
@@ -60,10 +59,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'شناسه مشتری نامعتبر است.' }, { status: 400 });
     }
 
-    const mem = getMutableEnterpriseState();
-    mem.customers = mem.customers.filter((c) => c.id !== id);
-    const supabase = getSupabaseAdmin();
-    if (supabase) await supabase.from('customers').delete().eq('id', id);
+    await deleteCustomerRecord(id);
 
     await recordAuditLog({
       actorName: auth.session.username,
