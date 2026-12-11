@@ -17,31 +17,37 @@ declare global {
   var __molinoPreviewProducts: Product[] | undefined;
 }
 
-function getPreviewConfig(): SiteConfig {
+export function getPreviewConfig(): SiteConfig {
   if (!globalThis.__molinoPreviewConfig) {
     globalThis.__molinoPreviewConfig = structuredClone(DEFAULT_SITE_CONFIG);
   }
   return globalThis.__molinoPreviewConfig;
 }
 
-function getPreviewProducts(): Product[] {
+export function getPreviewProducts(): Product[] {
   if (!globalThis.__molinoPreviewProducts) {
     globalThis.__molinoPreviewProducts = structuredClone(DEFAULT_PRODUCTS);
   }
   return globalThis.__molinoPreviewProducts;
 }
 
-export async function getStorefrontPayload(): Promise<StorefrontPayload> {
+export async function getStorefrontPayload(options?: {
+  includeInactive?: boolean;
+}): Promise<StorefrontPayload> {
   const supabaseConfigured = isSupabaseConfigured();
   const supabase = getSupabaseAdmin();
+  const includeInactive = Boolean(options?.includeInactive);
 
   if (!supabase) {
     const hasMemoryEdits = Boolean(
       globalThis.__molinoPreviewConfig || globalThis.__molinoPreviewProducts
     );
+    const allProds = getPreviewProducts();
     return {
       config: getPreviewConfig(),
-      products: getPreviewProducts(),
+      products: includeInactive
+        ? allProds
+        : allProds.filter((p) => p.isActive !== false),
       source: hasMemoryEdits ? 'memory-preview' : 'default',
       supabaseConfigured: false,
       tablesReady: false,
@@ -67,9 +73,12 @@ export async function getStorefrontPayload(): Promise<StorefrontPayload> {
       isMissingTableError(settingsRes.error) ||
       isMissingTableError(productsRes.error)
     ) {
+      const allProds = getPreviewProducts();
       return {
         config: getPreviewConfig(),
-        products: getPreviewProducts(),
+        products: includeInactive
+          ? allProds
+          : allProds.filter((p) => p.isActive !== false),
         source: 'default',
         supabaseConfigured: true,
         tablesReady: false,
@@ -93,20 +102,26 @@ export async function getStorefrontPayload(): Promise<StorefrontPayload> {
       : structuredClone(DEFAULT_SITE_CONFIG);
 
     const needsSeed = !hasSettingsRow && dbProducts.length === 0;
+    const baseProducts =
+      dbProducts.length > 0 ? dbProducts : structuredClone(DEFAULT_PRODUCTS);
 
     return {
       config,
-      products:
-        dbProducts.length > 0 ? dbProducts : structuredClone(DEFAULT_PRODUCTS),
+      products: includeInactive
+        ? baseProducts
+        : baseProducts.filter((p) => p.isActive !== false),
       source: needsSeed ? 'default' : 'supabase',
       supabaseConfigured: true,
       tablesReady: true,
       needsSeed,
     };
   } catch {
+    const allProds = getPreviewProducts();
     return {
       config: getPreviewConfig(),
-      products: getPreviewProducts(),
+      products: includeInactive
+        ? allProds
+        : allProds.filter((p) => p.isActive !== false),
       source: 'default',
       supabaseConfigured: true,
       tablesReady: false,
@@ -161,8 +176,10 @@ export async function upsertProduct(payload: ValidatedProductPayload): Promise<{
   if (supabase) {
     const dbRow = {
       title: payload.title,
+      slug: payload.slug ?? null,
       category: payload.category,
       category_slug: payload.categorySlug,
+      subcategory: payload.subcategory ?? null,
       price: payload.price,
       old_price: payload.oldPrice ?? null,
       rating: payload.rating,
@@ -170,6 +187,7 @@ export async function upsertProduct(payload: ValidatedProductPayload): Promise<{
       sku: payload.sku,
       badge: payload.badge ?? null,
       image_url: payload.image ?? null,
+      gallery: payload.gallery ?? [],
       visual_variant: payload.visualVariant,
       description: payload.description,
       volume: payload.volume,
@@ -177,7 +195,18 @@ export async function upsertProduct(payload: ValidatedProductPayload): Promise<{
       drying_time: payload.dryingTime,
       finish_type: payload.finishType,
       colors: payload.colors,
+      tags: payload.tags ?? [],
+      attributes: payload.attributes ?? [],
       in_stock: payload.inStock,
+      stock_qty: payload.stockQty,
+      low_stock_threshold: payload.lowStockThreshold,
+      is_featured: payload.isFeatured,
+      is_bestseller: payload.isBestseller,
+      is_active: payload.isActive,
+      seo_title: payload.seoTitle ?? null,
+      seo_description: payload.seoDescription ?? null,
+      canonical_url: payload.canonicalUrl ?? null,
+      no_index: payload.noIndex ?? false,
       updated_at: new Date().toISOString(),
     };
 
@@ -197,7 +226,6 @@ export async function upsertProduct(payload: ValidatedProductPayload): Promise<{
         };
       }
       if (!error && !data) {
-        // Product ID wasn't in DB yet (e.g. first edit on unseeded default ID): insert cleanly
         const { data: inserted, error: insertErr } = await supabase
           .from('products')
           .insert({ ...dbRow, id: payload.id, sort_order: payload.id })
@@ -263,7 +291,6 @@ export async function upsertProduct(payload: ValidatedProductPayload): Promise<{
     }
   }
 
-  // In-memory preview fallback
   const list = getPreviewProducts();
   if (payload.id) {
     const idx = list.findIndex((item) => item.id === payload.id);
@@ -346,8 +373,10 @@ export async function seedDefaultStorefront(): Promise<{
 
     const rows = defaultProducts.map((p, index) => ({
       title: p.title,
+      slug: p.slug ?? null,
       category: p.category,
       category_slug: p.categorySlug,
+      subcategory: p.subcategory ?? null,
       price: p.price,
       old_price: p.oldPrice ?? null,
       rating: p.rating,
@@ -355,6 +384,7 @@ export async function seedDefaultStorefront(): Promise<{
       sku: p.sku,
       badge: p.badge ?? null,
       image_url: p.image ?? null,
+      gallery: p.gallery ?? [],
       visual_variant: p.visualVariant,
       description: p.description,
       volume: p.volume,
@@ -362,7 +392,18 @@ export async function seedDefaultStorefront(): Promise<{
       drying_time: p.dryingTime,
       finish_type: p.finishType,
       colors: p.colors,
+      tags: p.tags ?? [],
+      attributes: p.attributes ?? [],
       in_stock: p.inStock,
+      stock_qty: p.stockQty ?? 25,
+      low_stock_threshold: p.lowStockThreshold ?? 5,
+      is_featured: Boolean(p.isFeatured),
+      is_bestseller: Boolean(p.isBestseller),
+      is_active: p.isActive !== false,
+      seo_title: p.seoTitle ?? null,
+      seo_description: p.seoDescription ?? null,
+      canonical_url: p.canonicalUrl ?? null,
+      no_index: Boolean(p.noIndex),
       sort_order: index + 1,
       updated_at: new Date().toISOString(),
     }));

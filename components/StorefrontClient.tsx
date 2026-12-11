@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import { TopNotificationBar } from '@/components/TopNotificationBar';
 import { Header } from '@/components/Header';
 import { DemoSwitcher } from '@/components/DemoSwitcher';
@@ -16,9 +17,10 @@ import { QuickViewModal } from '@/components/QuickViewModal';
 import { ColorTintPicker } from '@/components/ColorTintPicker';
 import { AuthModal } from '@/components/AuthModal';
 import { WordPressCodeModal } from '@/components/WordPressCodeModal';
+import { SupportTicketModal } from '@/components/SupportTicketModal';
 import { Footer } from '@/components/Footer';
 import type { Product, StorefrontPayload } from '@/types/cms';
-import { ArrowUpDown } from 'lucide-react';
+import { ArrowUpDown, Tag, ArrowLeft, Wrench } from 'lucide-react';
 
 const subscribeTheme = (callback: () => void) => {
   window.addEventListener('storage', callback);
@@ -62,13 +64,11 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
     return seeded;
   });
 
-  // Keep client synchronized with latest /api/storefront changes when returning from /admin
-  useEffect(() => {
-    let active = true;
-    fetch('/api/storefront', { cache: 'no-store' })
+  const refreshStorefront = (trackVisit = false) => {
+    fetch(`/api/storefront${trackVisit ? '?track=1' : ''}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: StorefrontPayload | null) => {
-        if (active && data && data.config && Array.isArray(data.products)) {
+        if (data && data.config && Array.isArray(data.products)) {
           setStoreData(data);
           setCartItems((prev) =>
             prev
@@ -82,12 +82,11 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
           );
         }
       })
-      .catch(() => {
-        // Keep initialData on network error
-      });
-    return () => {
-      active = false;
-    };
+      .catch(() => null);
+  };
+
+  useEffect(() => {
+    refreshStorefront(true);
   }, []);
 
   const { config, products } = storeData;
@@ -124,9 +123,11 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
   const [wishlistIds, setWishlistIds] = useState<number[]>([1, 3]);
 
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [suggestedCoupon, setSuggestedCoupon] = useState<string | undefined>(undefined);
   const [isCodeModalOpen, setIsCodeModalOpen] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
 
   const filteredProducts = useMemo(() => {
@@ -138,7 +139,8 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
           product.title.toLowerCase().includes(q) ||
           product.description.toLowerCase().includes(q) ||
           product.category.toLowerCase().includes(q) ||
-          product.sku.toLowerCase().includes(q);
+          product.sku.toLowerCase().includes(q) ||
+          (product.tags || []).some((t) => t.toLowerCase().includes(q));
         const matchesCategory =
           selectedCategory === 'all' || product.categorySlug === selectedCategory;
         return matchesSearch && matchesCategory;
@@ -213,19 +215,44 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
 
   const cartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
 
+  if (config.storeSettings?.maintenanceMode) {
+    return (
+      <div className="min-h-screen bg-[var(--canvas)] text-[var(--ink)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[var(--surface)] border border-[var(--hairline)] rounded-2xl p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-[var(--pedestal)] border border-[var(--hairline)] flex items-center justify-center mx-auto text-[var(--accent)]">
+            <Wrench className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-extrabold">{config.brand.siteName}</h1>
+          <p className="text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed">
+            فروشگاه در حال به‌روزرسانی و انبارگردانی سیستمی است. لطفاً دقایقی دیگر مجدداً مراجعه فرمایید.
+          </p>
+          <div className="pt-2 flex items-center justify-center gap-3 text-xs">
+            <span dir="ltr" className="font-mono-tech text-[var(--ink-muted)]">
+              {config.brand.contactPhone}
+            </span>
+            <Link href="/admin" className="text-[var(--accent)] font-semibold hover:underline">
+              ورود مدیران
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const marketing = config.marketing;
+
   return (
     <div id="top" className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
-      {/* 1. Slim Dismissible Announcement Strip */}
       <TopNotificationBar
         announcement={config.announcement}
         contactPhone={config.brand.contactPhone}
         onOpenAuth={() => setIsAuthOpen(true)}
       />
 
-      {/* 2. Unified 3-Zone Top Bar */}
       <Header
         brand={config.brand}
         categories={config.categories}
+        navigation={config.navigation}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         selectedCategory={selectedCategory}
@@ -236,12 +263,12 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
         onOpenCodeModal={() => setIsCodeModalOpen(true)}
         onOpenColorPicker={() => setIsColorPickerOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenSupport={() => setIsSupportOpen(true)}
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
       />
 
       <main className="flex-1">
-        {/* Section 1: Editorial Architectural Hero Showcase */}
         <section className="pt-6 pb-12 max-w-[1280px] mx-auto px-4 sm:px-6">
           <DemoSwitcher
             activeDemo={activeDemo}
@@ -291,7 +318,38 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
           )}
         </section>
 
-        {/* Section 2: Featured Paint Catalog (WooCommerce Compatible Grid) */}
+        {marketing?.activeCampaignEnabled && (
+          <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pb-8">
+            <div className="rounded-xl bg-[var(--surface)] border border-[var(--hairline)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold text-[var(--accent)] flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>{marketing.activeCampaignBadge}</span>
+                </div>
+                <h3 className="text-sm sm:text-base font-extrabold text-[var(--ink)]">
+                  {marketing.activeCampaignTitle}
+                </h3>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  {marketing.activeCampaignSubtitle}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setSuggestedCoupon(marketing.activeCampaignCode);
+                  setIsCartOpen(true);
+                }}
+                className="min-h-[42px] px-4 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer shrink-0"
+              >
+                <span>{marketing.activeCampaignCta}</span>
+                <span className="font-mono-tech text-[11px] opacity-85">
+                  ({marketing.activeCampaignCode})
+                </span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </section>
+        )}
+
         <section
           id="products-section"
           className="py-10 sm:py-14 border-t border-[var(--hairline)] max-w-[1280px] mx-auto px-4 sm:px-6"
@@ -404,7 +462,6 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
           </div>
         </section>
 
-        {/* Section 3: Architectural Studio Tools (Paint Calculator + RAL Studio) */}
         <RalStudioSection
           palettes={config.ralPalettes}
           onSelectCategory={(catId) => setSelectedCategory(catId)}
@@ -413,24 +470,27 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
         />
       </main>
 
-      {/* Section 4: Editorial Footer */}
       <Footer
         brand={config.brand}
         footer={config.footer}
         categories={config.categories}
+        navigation={config.navigation}
         onCategorySelect={(catId) => setSelectedCategory(catId)}
         onOpenColorPicker={() => setIsColorPickerOpen(true)}
         onOpenCodeModal={() => setIsCodeModalOpen(true)}
+        onOpenSupport={() => setIsSupportOpen(true)}
       />
 
-      {/* Interactive Modals & Slide-Over Drawers */}
       <CartDrawer
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         items={cartItems}
+        storeSettings={config.storeSettings}
+        suggestedCouponCode={suggestedCoupon}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onClearCart={handleClearCart}
+        onOrderComplete={() => refreshStorefront(false)}
       />
 
       <QuickViewModal
@@ -451,6 +511,14 @@ export const StorefrontClient: React.FC<StorefrontClientProps> = ({
       <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
+      />
+
+      <SupportTicketModal
+        isOpen={isSupportOpen}
+        onClose={() => setIsSupportOpen(false)}
+        termsText={config.storeSettings?.termsAndConditions}
+        contactPhone={config.brand.contactPhone}
+        contactEmail={config.storeSettings?.contactEmail}
       />
 
       <WordPressCodeModal

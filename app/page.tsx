@@ -9,10 +9,15 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: config.brand.browserTitle,
     description: config.brand.metaDescription,
+    alternates: config.seo?.canonicalBase
+      ? { canonical: config.seo.canonicalBase }
+      : undefined,
+    robots: config.seo?.robotsIndex === false ? { index: false, follow: false } : undefined,
     openGraph: {
       title: config.brand.browserTitle,
       description: config.brand.metaDescription,
       type: 'website',
+      images: config.seo?.defaultOgImage ? [config.seo.defaultOgImage] : undefined,
     },
   };
 }

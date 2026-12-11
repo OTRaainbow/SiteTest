@@ -17,13 +17,17 @@ import {
   Calculator,
   LayoutGrid,
   Settings,
+  Headphones,
+  BookOpen,
 } from 'lucide-react';
-import type { BrandSettings, CategoryItem } from '@/types/cms';
+import type { BrandSettings, CategoryItem, NavigationSettings } from '@/types/cms';
+import type { NavMenuItem } from '@/types/admin';
 import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
 
 interface HeaderProps {
   brand?: BrandSettings;
   categories?: CategoryItem[];
+  navigation?: NavigationSettings;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   selectedCategory: string;
@@ -34,6 +38,7 @@ interface HeaderProps {
   onOpenCodeModal: () => void;
   onOpenColorPicker: () => void;
   onOpenAuth: () => void;
+  onOpenSupport?: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
 }
@@ -41,6 +46,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   brand = DEFAULT_SITE_CONFIG.brand,
   categories = DEFAULT_SITE_CONFIG.categories,
+  navigation = DEFAULT_SITE_CONFIG.navigation,
   searchQuery,
   onSearchChange,
   selectedCategory,
@@ -51,6 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCodeModal,
   onOpenColorPicker,
   onOpenAuth,
+  onOpenSupport,
   isDark,
   onToggleTheme,
 }) => {
@@ -58,7 +65,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
 
-  // Lock background scroll when slide-out drawer is open
   useEffect(() => {
     if (mobileDrawerOpen) {
       document.body.style.overflow = 'hidden';
@@ -83,6 +89,52 @@ export const Header: React.FC<HeaderProps> = ({
     brand.logoMode === 'wordmark' ||
     brand.logoMode === 'both' ||
     !hasValidLogo;
+
+  const headerLinks = (
+    navigation?.headerLinks || DEFAULT_SITE_CONFIG.navigation?.headerLinks || []
+  ).filter((item) => item.visible !== false);
+
+  const handleModalNav = (item: NavMenuItem) => {
+    setMobileDrawerOpen(false);
+    if (item.targetSlug === 'ral-studio') onOpenColorPicker();
+    else if (item.targetSlug === 'wp-code') onOpenCodeModal();
+    else if (item.targetSlug === 'support' && onOpenSupport) onOpenSupport();
+    else scrollToSection('products-section');
+  };
+
+  const renderNavLink = (item: NavMenuItem) => {
+    const baseClass =
+      'hover:text-[var(--ink)] transition-colors whitespace-nowrap shrink-0 py-1 border-b border-transparent hover:border-[var(--ink)] cursor-pointer';
+
+    if (item.type === 'modal') {
+      return (
+        <button key={item.id} onClick={() => handleModalNav(item)} className={baseClass}>
+          {item.label}
+        </button>
+      );
+    }
+    if (item.type === 'anchor' || item.href.startsWith('#')) {
+      const targetId = item.href.replace(/^#/, '');
+      return (
+        <a
+          key={item.id}
+          href={item.href}
+          onClick={(e) => {
+            e.preventDefault();
+            scrollToSection(targetId);
+          }}
+          className={baseClass}
+        >
+          {item.label}
+        </a>
+      );
+    }
+    return (
+      <Link key={item.id} href={item.href} className={baseClass}>
+        {item.label}
+      </Link>
+    );
+  };
 
   const renderBrandMark = (compact = false) => (
     <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
@@ -110,9 +162,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <>
       <header className="sticky top-0 z-40 bg-[var(--canvas)]/92 backdrop-blur-md border-b border-[var(--hairline)]">
-        {/* Strict 3-Zone Top Bar Contract (56px mobile height, 64px tablet/desktop) */}
         <div className="max-w-[1280px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Menu Trigger (mobile) + Single-element Brand Mark */}
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               onClick={() => setMobileDrawerOpen(true)}
@@ -135,46 +185,13 @@ export const Header: React.FC<HeaderProps> = ({
             </a>
           </div>
 
-          {/* Zone 2: 4 Clean Single-Line Nav Links (Tablets & Desktops) */}
           <nav
             aria-label="منوی اصلی"
-            className="hidden md:flex items-center gap-5 lg:gap-7 text-[13px] font-medium text-[var(--ink-muted)]"
+            className="hidden md:flex items-center gap-4 lg:gap-6 text-[13px] font-medium text-[var(--ink-muted)] overflow-x-auto no-scrollbar"
           >
-            <a
-              href="#products-section"
-              onClick={(e) => {
-                e.preventDefault();
-                scrollToSection('products-section');
-              }}
-              className="hover:text-[var(--ink)] transition-colors whitespace-nowrap shrink-0 py-1 border-b border-transparent hover:border-[var(--ink)]"
-            >
-              کاتالوگ محصولات
-            </a>
-            <button
-              onClick={onOpenColorPicker}
-              className="hover:text-[var(--ink)] transition-colors whitespace-nowrap shrink-0 py-1 border-b border-transparent hover:border-[var(--ink)] cursor-pointer"
-            >
-              استودیو رنگ RAL
-            </button>
-            <a
-              href="#studio-tools-section"
-              onClick={(e) => {
-                e.preventDefault();
-                scrollToSection('studio-tools-section');
-              }}
-              className="hover:text-[var(--ink)] transition-colors whitespace-nowrap shrink-0 py-1 border-b border-transparent hover:border-[var(--ink)]"
-            >
-              محاسبه‌گر متراژ
-            </a>
-            <button
-              onClick={onOpenCodeModal}
-              className="hover:text-[var(--ink)] transition-colors whitespace-nowrap shrink-0 py-1 border-b border-transparent hover:border-[var(--ink)] cursor-pointer"
-            >
-              پکیج قالب وردپرس
-            </button>
+            {headerLinks.slice(0, 6).map((item) => renderNavLink(item))}
           </nav>
 
-          {/* Zone 3: Touch-Friendly Action Cluster + Primary Cart CTA */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               onClick={() => setSearchOpen((prev) => !prev)}
@@ -184,6 +201,17 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Search className="w-4 h-4" />
             </button>
+
+            {onOpenSupport && (
+              <button
+                onClick={onOpenSupport}
+                className="hidden lg:flex min-w-[38px] min-h-[38px] rounded-lg items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--pedestal)] transition-colors cursor-pointer"
+                aria-label="پشتیبانی و ثبت تیکت"
+                title="پشتیبانی مشتریان"
+              >
+                <Headphones className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               onClick={onToggleTheme}
@@ -220,7 +248,6 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Expandable Inline Search Strip */}
         {searchOpen && (
           <div className="border-t border-[var(--hairline)] bg-[var(--surface)] px-4 sm:px-6 py-3">
             <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
@@ -280,7 +307,6 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </header>
 
-      {/* Mobile Full-Height RTL Slide-Out Navigation Drawer */}
       {mobileDrawerOpen && (
         <div
           className="fixed inset-0 z-50 md:hidden overflow-hidden"
@@ -294,7 +320,6 @@ export const Header: React.FC<HeaderProps> = ({
           />
 
           <aside className="fixed inset-y-0 right-0 w-[85vw] max-w-xs bg-[var(--surface)] text-[var(--ink)] border-l border-[var(--hairline)] shadow-2xl flex flex-col">
-            {/* Drawer Header */}
             <div className="px-5 h-14 border-b border-[var(--hairline)] flex items-center justify-between shrink-0">
               {renderBrandMark(true)}
               <button
@@ -306,7 +331,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* Scrollable Nav Rows (48px touch height) */}
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
               <div className="space-y-1">
                 <p className="px-2 pb-1 text-[11px] font-medium text-[var(--ink-muted)]">
@@ -349,6 +373,30 @@ export const Header: React.FC<HeaderProps> = ({
                   <ChevronLeft className="w-4 h-4 text-[var(--ink-muted)]" />
                 </button>
 
+                <Link
+                  href="/blog"
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className="w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm font-medium hover:bg-[var(--pedestal)] transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <BookOpen className="w-4 h-4 text-[var(--ink-muted)]" />
+                    <span>مجله و مقالات فنی</span>
+                  </span>
+                  <ChevronLeft className="w-4 h-4 text-[var(--ink-muted)]" />
+                </Link>
+
+                <Link
+                  href="/pages/faq"
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className="w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm font-medium hover:bg-[var(--pedestal)] transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <Headphones className="w-4 h-4 text-[var(--ink-muted)]" />
+                    <span>سوالات متداول و تماس</span>
+                  </span>
+                  <ChevronLeft className="w-4 h-4 text-[var(--ink-muted)]" />
+                </Link>
+
                 <button
                   onClick={() => {
                     setMobileDrawerOpen(false);
@@ -364,7 +412,6 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               </div>
 
-              {/* Categories List */}
               <div className="space-y-1 pt-2 border-t border-[var(--hairline)]">
                 <p className="px-2 pb-1 text-[11px] font-medium text-[var(--ink-muted)]">
                   دسته‌بندی‌های تخصصی
@@ -394,7 +441,6 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
 
-            {/* Drawer Footer Controls */}
             <div className="p-4 border-t border-[var(--hairline)] bg-[var(--pedestal)]/60 space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <Link
                 href="/admin"
@@ -403,10 +449,26 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <span className="flex items-center gap-2">
                   <Settings className="w-4 h-4 text-[var(--accent)]" />
-                  <span>پنل مدیریت فروشگاه</span>
+                  <span>پنل مدیریت و حسابداری</span>
                 </span>
                 <ChevronLeft className="w-4 h-4 text-[var(--ink-muted)]" />
               </Link>
+
+              {onOpenSupport && (
+                <button
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    onOpenSupport();
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--surface)] border border-[var(--hairline)] flex items-center justify-between text-xs font-semibold cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Headphones className="w-4 h-4 text-[var(--accent)]" />
+                    <span>ثبت تیکت پشتیبانی</span>
+                  </span>
+                  <ChevronLeft className="w-4 h-4 text-[var(--ink-muted)]" />
+                </button>
+              )}
 
               <button
                 onClick={() => {

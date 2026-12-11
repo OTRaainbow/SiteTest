@@ -1,5 +1,6 @@
 import type {
   Product,
+  ProductAttribute,
   ProductColor,
   ProductVisualVariant,
   SiteConfig,
@@ -25,10 +26,22 @@ export function isSafeImageUrl(value: string | undefined | null): boolean {
   }
 
   if (SAFE_RASTER_DATA_URI.test(trimmed)) {
-    // Cap inline data URIs at ~1.2MB for database cleanliness
-    return trimmed.length <= 1_600_000;
+    return trimmed.length <= 1_800_000;
   }
 
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeHref(value: string | undefined | null): boolean {
+  if (!value || !value.trim()) return false;
+  const trimmed = value.trim();
+  if (trimmed.startsWith('#')) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -42,6 +55,18 @@ export function sanitizeText(value: unknown, maxLen = 600): string {
   return value.trim().slice(0, maxLen);
 }
 
+export function sanitizeSlug(value: unknown, fallback = 'item'): string {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06ff-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 100);
+  return cleaned || fallback;
+}
+
 export function isValidHex(value: unknown): boolean {
   return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value.trim());
 }
@@ -49,8 +74,10 @@ export function isValidHex(value: unknown): boolean {
 export interface ValidatedProductPayload {
   id?: number;
   title: string;
+  slug?: string;
   category: string;
   categorySlug: string;
+  subcategory?: string;
   price: number;
   oldPrice?: number;
   rating: number;
@@ -58,6 +85,7 @@ export interface ValidatedProductPayload {
   sku: string;
   badge?: string;
   image?: string;
+  gallery?: string[];
   visualVariant: ProductVisualVariant;
   description: string;
   volume: string;
@@ -65,7 +93,18 @@ export interface ValidatedProductPayload {
   dryingTime: string;
   finishType: string;
   colors: ProductColor[];
+  tags?: string[];
+  attributes?: ProductAttribute[];
   inStock: boolean;
+  stockQty: number;
+  lowStockThreshold: number;
+  isFeatured: boolean;
+  isBestseller: boolean;
+  isActive: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
+  canonicalUrl?: string;
+  noIndex?: boolean;
 }
 
 export function validateProductPayload(
@@ -116,12 +155,21 @@ export function validateProductPayload(
     ? Math.max(0, reviewsCountRaw)
     : 0;
 
-  const image = sanitizeText(input.image, 1_600_000);
+  const image = sanitizeText(input.image, 1_800_000);
   if (image && !isSafeImageUrl(image)) {
     return {
       ok: false,
       error: 'آدرس تصویر معتبر نیست. از لینک https یا تصویر استاندارد استفاده کنید.',
     };
+  }
+
+  const gallery: string[] = [];
+  if (Array.isArray(input.gallery)) {
+    for (const g of input.gallery.slice(0, 8)) {
+      if (typeof g === 'string' && g.trim() && isSafeImageUrl(g.trim())) {
+        gallery.push(g.trim());
+      }
+    }
   }
 
   const rawVariant = sanitizeText(input.visualVariant, 30) as ProductVisualVariant;
@@ -146,17 +194,48 @@ export function validateProductPayload(
     colors.push({ name: 'استاندارد مولینو', hex: '#849178', ral: 'RAL 6011' });
   }
 
+  const tags: string[] = Array.isArray(input.tags)
+    ? input.tags
+        .map((t) => sanitizeText(t, 40))
+        .filter(Boolean)
+        .slice(0, 12)
+    : [];
+
+  const attributes: ProductAttribute[] = Array.isArray(input.attributes)
+    ? input.attributes
+        .map((a) => {
+          if (!a || typeof a !== 'object') return null;
+          const rec = a as Record<string, unknown>;
+          const name = sanitizeText(rec.name, 60);
+          const values = Array.isArray(rec.values)
+            ? rec.values.map((v) => sanitizeText(v, 60)).filter(Boolean)
+            : [];
+          return name && values.length > 0 ? { name, values } : null;
+        })
+        .filter((x): x is ProductAttribute => x !== null)
+    : [];
+
+  const stockQtyRaw = Math.round(Number(input.stockQty ?? (input.inStock === false ? 0 : 25)));
+  const stockQty = Number.isFinite(stockQtyRaw) ? Math.max(0, stockQtyRaw) : 25;
+  const lowStockRaw = Math.round(Number(input.lowStockThreshold ?? 5));
+  const lowStockThreshold = Number.isFinite(lowStockRaw) ? Math.max(0, lowStockRaw) : 5;
+  const inStock = input.inStock === false ? false : stockQty > 0;
+
   const badge = sanitizeText(input.badge, 60) || undefined;
   const idNum =
     input.id !== undefined && input.id !== null ? Number(input.id) : undefined;
+
+  const canonicalRaw = sanitizeText(input.canonicalUrl, 300);
 
   return {
     ok: true,
     data: {
       id: idNum && Number.isFinite(idNum) && idNum > 0 ? Math.round(idNum) : undefined,
       title,
+      slug: sanitizeSlug(input.slug || title, `product-${Date.now().toString().slice(-4)}`),
       category: category || 'رنگ ساختمانی',
       categorySlug,
+      subcategory: sanitizeText(input.subcategory, 80) || undefined,
       price,
       oldPrice,
       rating,
@@ -164,14 +243,26 @@ export function validateProductPayload(
       sku: sku || `MLN-${Date.now().toString().slice(-4)}`,
       badge,
       image: image || undefined,
+      gallery,
       visualVariant,
-      description: sanitizeText(input.description, 1500),
+      description: sanitizeText(input.description, 2000),
       volume: sanitizeText(input.volume, 120),
       coverage: sanitizeText(input.coverage, 120),
       dryingTime: sanitizeText(input.dryingTime, 120),
       finishType: sanitizeText(input.finishType, 120),
       colors,
-      inStock: input.inStock !== false,
+      tags,
+      attributes,
+      inStock,
+      stockQty,
+      lowStockThreshold,
+      isFeatured: Boolean(input.isFeatured),
+      isBestseller: Boolean(input.isBestseller),
+      isActive: input.isActive !== false,
+      seoTitle: sanitizeText(input.seoTitle, 160) || undefined,
+      seoDescription: sanitizeText(input.seoDescription, 320) || undefined,
+      canonicalUrl: canonicalRaw && isSafeHref(canonicalRaw) ? canonicalRaw : undefined,
+      noIndex: Boolean(input.noIndex),
     },
   };
 }
@@ -325,6 +416,9 @@ export function mergeWithDefaultSiteConfig(partial: unknown): SiteConfig {
               id: sanitizeText(c?.id, 80),
               name: sanitizeText(c?.name, 100),
               count: Math.max(0, Math.round(Number(c?.count ?? 0))),
+              subcategories: Array.isArray(c?.subcategories)
+                ? c.subcategories.map((sc) => sanitizeText(sc, 60)).filter(Boolean)
+                : [],
             }))
             .filter((c) => c.id && c.name)
         : def.categories,
@@ -366,6 +460,169 @@ export function mergeWithDefaultSiteConfig(partial: unknown): SiteConfig {
               };
             })
           : def.footer.servicePillars,
+    },
+    navigation: {
+      headerLinks:
+        Array.isArray(p.navigation?.headerLinks) && p.navigation.headerLinks.length > 0
+          ? p.navigation.headerLinks.map((item, idx) => ({
+              id: sanitizeText(item?.id, 40) || `nav-${idx}`,
+              label: sanitizeText(item?.label, 60) || 'لینک',
+              href: isSafeHref(item?.href) ? String(item.href).trim() : '#products-section',
+              type: item?.type || 'anchor',
+              targetSlug: sanitizeText(item?.targetSlug, 80) || undefined,
+              visible: item?.visible !== false,
+            }))
+          : def.navigation.headerLinks,
+      footerLinks:
+        Array.isArray(p.navigation?.footerLinks) && p.navigation.footerLinks.length > 0
+          ? p.navigation.footerLinks.map((item, idx) => ({
+              id: sanitizeText(item?.id, 40) || `foot-${idx}`,
+              label: sanitizeText(item?.label, 60) || 'لینک',
+              href: isSafeHref(item?.href) ? String(item.href).trim() : '/pages/about-us',
+              type: item?.type || 'page',
+              targetSlug: sanitizeText(item?.targetSlug, 80) || undefined,
+              visible: item?.visible !== false,
+            }))
+          : def.navigation.footerLinks,
+    },
+    seo: {
+      siteUrl: sanitizeText(p.seo?.siteUrl, 240) || def.seo.siteUrl,
+      defaultOgImage:
+        p.seo?.defaultOgImage && isSafeImageUrl(p.seo.defaultOgImage)
+          ? p.seo.defaultOgImage.trim()
+          : def.seo.defaultOgImage,
+      canonicalBase:
+        sanitizeText(p.seo?.canonicalBase, 240) || def.seo.canonicalBase,
+      robotsIndex:
+        typeof p.seo?.robotsIndex === 'boolean'
+          ? p.seo.robotsIndex
+          : def.seo.robotsIndex,
+      sitemapIncludeProducts:
+        typeof p.seo?.sitemapIncludeProducts === 'boolean'
+          ? p.seo.sitemapIncludeProducts
+          : def.seo.sitemapIncludeProducts,
+      sitemapIncludePages:
+        typeof p.seo?.sitemapIncludePages === 'boolean'
+          ? p.seo.sitemapIncludePages
+          : def.seo.sitemapIncludePages,
+      sitemapIncludeBlog:
+        typeof p.seo?.sitemapIncludeBlog === 'boolean'
+          ? p.seo.sitemapIncludeBlog
+          : def.seo.sitemapIncludeBlog,
+    },
+    marketing: {
+      activeCampaignEnabled:
+        typeof p.marketing?.activeCampaignEnabled === 'boolean'
+          ? p.marketing.activeCampaignEnabled
+          : def.marketing.activeCampaignEnabled,
+      activeCampaignBadge:
+        sanitizeText(p.marketing?.activeCampaignBadge, 80) ||
+        def.marketing.activeCampaignBadge,
+      activeCampaignTitle:
+        sanitizeText(p.marketing?.activeCampaignTitle, 160) ||
+        def.marketing.activeCampaignTitle,
+      activeCampaignSubtitle:
+        sanitizeText(p.marketing?.activeCampaignSubtitle, 320) ||
+        def.marketing.activeCampaignSubtitle,
+      activeCampaignCta:
+        sanitizeText(p.marketing?.activeCampaignCta, 60) ||
+        def.marketing.activeCampaignCta,
+      activeCampaignCode:
+        sanitizeText(p.marketing?.activeCampaignCode, 40) ||
+        def.marketing.activeCampaignCode,
+      specialOfferProductIds: Array.isArray(p.marketing?.specialOfferProductIds)
+        ? p.marketing.specialOfferProductIds
+            .map((id) => Number(id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        : def.marketing.specialOfferProductIds,
+    },
+    storeSettings: {
+      currencyLabel:
+        sanitizeText(p.storeSettings?.currencyLabel, 30) ||
+        def.storeSettings.currencyLabel,
+      currencyCode:
+        p.storeSettings?.currencyCode === 'IRR' ||
+        p.storeSettings?.currencyCode === 'USD' ||
+        p.storeSettings?.currencyCode === 'IRT'
+          ? p.storeSettings.currencyCode
+          : def.storeSettings.currencyCode,
+      taxEnabled:
+        typeof p.storeSettings?.taxEnabled === 'boolean'
+          ? p.storeSettings.taxEnabled
+          : def.storeSettings.taxEnabled,
+      taxRatePercent: Number.isFinite(Number(p.storeSettings?.taxRatePercent))
+        ? Math.min(35, Math.max(0, Number(p.storeSettings?.taxRatePercent)))
+        : def.storeSettings.taxRatePercent,
+      taxId: sanitizeText(p.storeSettings?.taxId, 60) || def.storeSettings.taxId,
+      freeShippingThreshold: Number.isFinite(
+        Number(p.storeSettings?.freeShippingThreshold)
+      )
+        ? Math.max(0, Number(p.storeSettings?.freeShippingThreshold))
+        : def.storeSettings.freeShippingThreshold,
+      contactEmail:
+        sanitizeText(p.storeSettings?.contactEmail, 120) ||
+        def.storeSettings.contactEmail,
+      shippingMethods:
+        Array.isArray(p.storeSettings?.shippingMethods) &&
+        p.storeSettings.shippingMethods.length > 0
+          ? p.storeSettings.shippingMethods.map((sm, idx) => ({
+              id: sanitizeText(sm?.id, 40) || `ship-${idx}`,
+              name: sanitizeText(sm?.name, 100) || 'روش ارسال',
+              cost: Math.max(0, Math.round(Number(sm?.cost ?? 0))),
+              estimatedDays: sanitizeText(sm?.estimatedDays, 60) || '۲ روز کاری',
+              enabled: sm?.enabled !== false,
+            }))
+          : def.storeSettings.shippingMethods,
+      paymentGateways:
+        Array.isArray(p.storeSettings?.paymentGateways) &&
+        p.storeSettings.paymentGateways.length > 0
+          ? p.storeSettings.paymentGateways.map((pg, idx) => ({
+              id: sanitizeText(pg?.id, 40) || `gw-${idx}`,
+              name: sanitizeText(pg?.name, 100) || 'درگاه پرداخت',
+              provider: pg?.provider || 'cod',
+              enabled: pg?.enabled !== false,
+              sandbox: Boolean(pg?.sandbox),
+              merchantLabel: sanitizeText(pg?.merchantLabel, 80) || '',
+            }))
+          : def.storeSettings.paymentGateways,
+      emailNotifications: {
+        onOrder:
+          typeof p.storeSettings?.emailNotifications?.onOrder === 'boolean'
+            ? p.storeSettings.emailNotifications.onOrder
+            : def.storeSettings.emailNotifications.onOrder,
+        onShipping:
+          typeof p.storeSettings?.emailNotifications?.onShipping === 'boolean'
+            ? p.storeSettings.emailNotifications.onShipping
+            : def.storeSettings.emailNotifications.onShipping,
+        onLowStock:
+          typeof p.storeSettings?.emailNotifications?.onLowStock === 'boolean'
+            ? p.storeSettings.emailNotifications.onLowStock
+            : def.storeSettings.emailNotifications.onLowStock,
+        adminEmail:
+          sanitizeText(p.storeSettings?.emailNotifications?.adminEmail, 120) ||
+          def.storeSettings.emailNotifications.adminEmail,
+      },
+      smsNotifications: {
+        enabled:
+          typeof p.storeSettings?.smsNotifications?.enabled === 'boolean'
+            ? p.storeSettings.smsNotifications.enabled
+            : def.storeSettings.smsNotifications.enabled,
+        senderNumber:
+          sanitizeText(p.storeSettings?.smsNotifications?.senderNumber, 30) ||
+          def.storeSettings.smsNotifications.senderNumber,
+        onOrder:
+          typeof p.storeSettings?.smsNotifications?.onOrder === 'boolean'
+            ? p.storeSettings.smsNotifications.onOrder
+            : def.storeSettings.smsNotifications.onOrder,
+        onShipping:
+          typeof p.storeSettings?.smsNotifications?.onShipping === 'boolean'
+            ? p.storeSettings.smsNotifications.onShipping
+            : def.storeSettings.smsNotifications.onShipping,
+      },
+      termsAndConditions:
+        sanitizeText(p.storeSettings?.termsAndConditions, 3000) ||
+        def.storeSettings.termsAndConditions,
+      maintenanceMode: Boolean(p.storeSettings?.maintenanceMode),
     },
   };
 }
@@ -415,11 +672,20 @@ export function mapDbRowToProduct(row: Record<string, unknown>): Product {
   const colors = Array.isArray(row.colors)
     ? (row.colors as ProductColor[])
     : [];
+  const stockQty =
+    row.stock_qty !== undefined && row.stock_qty !== null
+      ? Number(row.stock_qty)
+      : row.in_stock === false
+      ? 0
+      : 25;
+
   return {
     id: Number(row.id),
     title: String(row.title || ''),
+    slug: row.slug ? String(row.slug) : undefined,
     category: String(row.category || ''),
     categorySlug: String(row.category_slug || ''),
+    subcategory: row.subcategory ? String(row.subcategory) : undefined,
     price: Number(row.price || 0),
     oldPrice:
       row.old_price !== null && row.old_price !== undefined
@@ -430,6 +696,7 @@ export function mapDbRowToProduct(row: Record<string, unknown>): Product {
     sku: String(row.sku || ''),
     badge: row.badge ? String(row.badge) : undefined,
     image: row.image_url ? String(row.image_url) : undefined,
+    gallery: Array.isArray(row.gallery) ? (row.gallery as string[]) : [],
     visualVariant: (ALLOWED_VISUAL_VARIANTS.includes(
       row.visual_variant as ProductVisualVariant
     )
@@ -444,6 +711,22 @@ export function mapDbRowToProduct(row: Record<string, unknown>): Product {
       colors.length > 0
         ? colors
         : [{ name: 'استاندارد مولینو', hex: '#849178', ral: 'RAL 6011' }],
+    tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+    attributes: Array.isArray(row.attributes)
+      ? (row.attributes as ProductAttribute[])
+      : [],
     inStock: row.in_stock !== false,
+    stockQty,
+    lowStockThreshold:
+      row.low_stock_threshold !== undefined && row.low_stock_threshold !== null
+        ? Number(row.low_stock_threshold)
+        : 5,
+    isFeatured: Boolean(row.is_featured),
+    isBestseller: Boolean(row.is_bestseller),
+    isActive: row.is_active !== false,
+    seoTitle: row.seo_title ? String(row.seo_title) : undefined,
+    seoDescription: row.seo_description ? String(row.seo_description) : undefined,
+    canonicalUrl: row.canonical_url ? String(row.canonical_url) : undefined,
+    noIndex: Boolean(row.no_index),
   };
 }

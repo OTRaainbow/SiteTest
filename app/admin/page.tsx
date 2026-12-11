@@ -6,13 +6,13 @@ import { getStorefrontPayload } from '@/lib/storefrontService';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'پنل مدیریت فروشگاه | Admin Console',
-  description: 'مدیریت نام سایت، لوگو، بنرها، محصولات و اتصال پایگاه داده Supabase',
+  title: 'پنل مدیریت و حسابداری فروشگاه | Molino Admin Console',
+  description: 'کنسول جامع حسابداری، مدیریت فروشگاه، انبار، سفارش‌ها، محتوا، سئو و پایگاه داده Supabase',
 };
 
 export default async function AdminPage() {
   const [initialStorefront, initialAuthStatus] = await Promise.all([
-    getStorefrontPayload(),
+    getStorefrontPayload({ includeInactive: true }),
     getAdminAuthStatus(),
   ]);
 

@@ -43,10 +43,12 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
   };
 
   const [title, setTitle] = useState(initialProduct?.title || '');
+  const [slug, setSlug] = useState(initialProduct?.slug || '');
   const [sku, setSku] = useState(initialProduct?.sku || '');
   const [categorySlug, setCategorySlug] = useState(
     initialProduct?.categorySlug || defaultCat.id
   );
+  const [subcategory, setSubcategory] = useState(initialProduct?.subcategory || '');
   const [price, setPrice] = useState<string>(
     initialProduct ? String(initialProduct.price) : '350000'
   );
@@ -63,6 +65,9 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
   const [image, setImage] = useState(
     initialProduct?.image || STUDIO_MEDIA.acrylicPaint
   );
+  const [galleryText, setGalleryText] = useState(
+    (initialProduct?.gallery || []).join('\n')
+  );
   const [volume, setVolume] = useState(initialProduct?.volume || '');
   const [coverage, setCoverage] = useState(initialProduct?.coverage || '');
   const [dryingTime, setDryingTime] = useState(initialProduct?.dryingTime || '');
@@ -70,7 +75,23 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
   const [description, setDescription] = useState(
     initialProduct?.description || ''
   );
+  const [stockQty, setStockQty] = useState<string>(
+    initialProduct?.stockQty !== undefined ? String(initialProduct.stockQty) : '25'
+  );
+  const [lowStockThreshold, setLowStockThreshold] = useState<string>(
+    initialProduct?.lowStockThreshold !== undefined
+      ? String(initialProduct.lowStockThreshold)
+      : '5'
+  );
   const [inStock, setInStock] = useState(initialProduct?.inStock ?? true);
+  const [isFeatured, setIsFeatured] = useState(Boolean(initialProduct?.isFeatured));
+  const [isBestseller, setIsBestseller] = useState(Boolean(initialProduct?.isBestseller));
+  const [isActive, setIsActive] = useState(initialProduct?.isActive !== false);
+  const [tagsText, setTagsText] = useState((initialProduct?.tags || []).join('، '));
+  const [seoTitle, setSeoTitle] = useState(initialProduct?.seoTitle || '');
+  const [seoDescription, setSeoDescription] = useState(
+    initialProduct?.seoDescription || ''
+  );
   const [colors, setColors] = useState<ProductColor[]>(
     initialProduct?.colors && initialProduct.colors.length > 0
       ? initialProduct.colors
@@ -140,12 +161,16 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
     }
 
     const matchedCat = selectableCategories.find((c) => c.id === categorySlug);
+    const qtyNum = Math.max(0, Math.round(Number(stockQty) || 0));
+    const lowNum = Math.max(0, Math.round(Number(lowStockThreshold) || 5));
 
     await onSave({
       id: initialProduct?.id,
       title: title.trim(),
+      slug: slug.trim() || undefined,
       category: matchedCat?.name || initialProduct?.category || 'رنگ ساختمانی',
       categorySlug,
+      subcategory: subcategory.trim() || undefined,
       price: numericPrice,
       oldPrice:
         oldPrice.trim() && Number(oldPrice) > 0
@@ -156,6 +181,10 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
       sku: sku.trim(),
       badge: badge.trim() || undefined,
       image: image.trim() || undefined,
+      gallery: galleryText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
       visualVariant,
       description: description.trim(),
       volume: volume.trim(),
@@ -163,7 +192,19 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
       dryingTime: dryingTime.trim(),
       finishType: finishType.trim(),
       colors,
-      inStock,
+      tags: tagsText
+        .split(/[،,]/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+      attributes: initialProduct?.attributes || [],
+      inStock: inStock && qtyNum > 0,
+      stockQty: qtyNum,
+      lowStockThreshold: lowNum,
+      isFeatured,
+      isBestseller,
+      isActive,
+      seoTitle: seoTitle.trim() || undefined,
+      seoDescription: seoDescription.trim() || undefined,
     });
   };
 
@@ -217,7 +258,7 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
-                  دسته‌بندی
+                  دسته‌بندی اصلی
                 </label>
                 <select
                   value={categorySlug}
@@ -234,6 +275,19 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
+                  زیردسته (Subcategory)
+                </label>
+                <input
+                  type="text"
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                  placeholder="مثال: رنگ داخلی بدون بو"
+                  className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-xs sm:text-sm outline-hidden focus:border-[var(--ink)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
                   کد کالا (SKU)
                 </label>
                 <input
@@ -242,6 +296,20 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
                   value={sku}
                   onChange={(e) => setSku(e.target.value)}
                   placeholder="MLN-ACR-01"
+                  className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-xs sm:text-sm font-mono-tech text-left outline-hidden focus:border-[var(--ink)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
+                  نامک URL (Slug)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                  placeholder="acrylic-matte-interior"
                   className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-xs sm:text-sm font-mono-tech text-left outline-hidden focus:border-[var(--ink)]"
                 />
               </div>
@@ -263,7 +331,7 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
-                  قیمت قبل از تخفیف (اختیاری)
+                  قیمت عادی قبل از حراج (اختیاری)
                 </label>
                 <input
                   type="number"
@@ -277,20 +345,33 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
-                  برچسب کوتاه (اختیاری)
+                  تعداد موجودی انبار & آستانه هشدار
                 </label>
-                <input
-                  type="text"
-                  value={badge}
-                  onChange={(e) => setBadge(e.target.value)}
-                  placeholder="مثلاً: پرفروش‌ترین"
-                  className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-xs sm:text-sm outline-hidden focus:border-[var(--ink)]"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    dir="ltr"
+                    value={stockQty}
+                    onChange={(e) => setStockQty(e.target.value)}
+                    title="تعداد موجودی"
+                    className="flex-1 min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs sm:text-sm tabular-nums text-left outline-hidden"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    dir="ltr"
+                    value={lowStockThreshold}
+                    onChange={(e) => setLowStockThreshold(e.target.value)}
+                    title="حداقل آستانه هشدار"
+                    className="w-24 min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs sm:text-sm tabular-nums text-left outline-hidden"
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5">
-                  امتیاز (۱ تا ۵) & وضعیت موجودی
+                  امتیاز & برچسب کوتاه
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -301,28 +382,62 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
                     dir="ltr"
                     value={rating}
                     onChange={(e) => setRating(e.target.value)}
-                    className="w-24 min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs sm:text-sm tabular-nums text-left outline-hidden"
+                    className="w-20 min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-2.5 text-xs tabular-nums text-left outline-hidden"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setInStock((prev) => !prev)}
-                    className={`flex-1 min-h-[44px] px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                      inStock
-                        ? 'bg-emerald-500/10 border-emerald-600/30 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-[var(--pedestal)] border-[var(--hairline)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {inStock ? 'موجود در انبار' : 'ناموجود'}
-                  </button>
+                  <input
+                    type="text"
+                    value={badge}
+                    onChange={(e) => setBadge(e.target.value)}
+                    placeholder="برچسب (پرفروش‌ترین)"
+                    className="flex-1 min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs outline-hidden"
+                  />
                 </div>
               </div>
             </div>
 
-            {/* Image & Visual Mode */}
+            <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-xl bg-[var(--pedestal)]/70 border border-[var(--hairline)] text-xs">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={inStock}
+                  onChange={(e) => setInStock(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span>موجود در انبار</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isFeatured}
+                  onChange={(e) => setIsFeatured(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span>محصول ویژه (Featured)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isBestseller}
+                  onChange={(e) => setIsBestseller(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span>پرفروش (Bestseller)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span>فعال و قابل مشاهده در سایت</span>
+              </label>
+            </div>
+
             <div className="pt-4 border-t border-[var(--hairline)] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[var(--ink)]">
-                  تصویر و سبک نمایش محصول
+                  تصویر اصلی، گالری و سبک نمایش
                 </label>
                 <select
                   value={visualVariant}
@@ -346,7 +461,7 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
                       dir="ltr"
                       value={image}
                       onChange={(e) => setImage(e.target.value)}
-                      placeholder="https://... یا انتخاب تصویر پیش‌فرض"
+                      placeholder="https://..."
                       className="flex-1 min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-xs text-left outline-hidden focus:border-[var(--ink)]"
                     />
                     <label className="min-h-[44px] px-4 rounded-lg border border-[var(--hairline)] bg-[var(--pedestal)] hover:bg-[var(--canvas)] inline-flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer whitespace-nowrap">
@@ -383,11 +498,24 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
                       </button>
                     ))}
                   </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[var(--ink-muted)] mb-1">
+                      لینک تصاویر گالری (هر آدرس در یک خط)
+                    </label>
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={galleryText}
+                      onChange={(e) => setGalleryText(e.target.value)}
+                      placeholder="/images/paint-1.jpg"
+                      className="w-full rounded-lg bg-[var(--pedestal)] border border-[var(--hairline)] p-2.5 text-xs font-mono-tech text-left outline-hidden"
+                    />
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Technical Specs */}
             <div className="pt-4 border-t border-[var(--hairline)] grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
@@ -436,6 +564,19 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
+                  برچسب‌ها (Tags — جداشده با کاما)
+                </label>
+                <input
+                  type="text"
+                  value={tagsText}
+                  onChange={(e) => setTagsText(e.target.value)}
+                  placeholder="قابل شستشو، بدون بو، پایه آب"
+                  className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs outline-hidden focus:border-[var(--ink)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
                   توضیحات فنی محصول
                 </label>
                 <textarea
@@ -447,7 +588,6 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
               </div>
             </div>
 
-            {/* Color Variants */}
             <div className="pt-4 border-t border-[var(--hairline)] space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-[var(--ink)]">
@@ -501,6 +641,31 @@ export const AdminProductDrawer: React.FC<AdminProductDrawerProps> = ({
                     </button>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--hairline)] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-medium text-[var(--ink-muted)] mb-1">
+                  عنوان سئو اختصاصی (Meta Title)
+                </label>
+                <input
+                  type="text"
+                  value={seoTitle}
+                  onChange={(e) => setSeoTitle(e.target.value)}
+                  className="w-full min-h-[40px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 outline-hidden"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-[var(--ink-muted)] mb-1">
+                  توضیحات متای محصول
+                </label>
+                <input
+                  type="text"
+                  value={seoDescription}
+                  onChange={(e) => setSeoDescription(e.target.value)}
+                  className="w-full min-h-[40px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 outline-hidden"
+                />
               </div>
             </div>
           </div>

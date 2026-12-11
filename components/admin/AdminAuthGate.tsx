@@ -2,13 +2,14 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Lock, ShieldCheck, ArrowRight, Eye, EyeOff, Sun, Moon } from 'lucide-react';
+import { Lock, ShieldCheck, ArrowRight, Eye, EyeOff, Sun, Moon, KeyRound } from 'lucide-react';
 
 export interface AuthStatusInfo {
   configured: boolean;
   envLocked: boolean;
   supabaseConnected: boolean;
   tablesReady: boolean;
+  twoFactorEnabled?: boolean;
 }
 
 interface AdminAuthGateProps {
@@ -24,8 +25,11 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   onToggleTheme,
   onAuthenticated,
 }) => {
+  const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [requiresTotp, setRequiresTotp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,14 +58,23 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: isClaimMode ? 'claim' : 'login',
+          username: username.trim() || 'admin',
           password,
+          totpCode: requiresTotp ? totpCode.trim() : undefined,
         }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
         error?: string;
+        requiresTotp?: boolean;
       };
+
+      if (data.requiresTotp && !data.token) {
+        setRequiresTotp(true);
+        if (data.error) setError(data.error);
+        return;
+      }
 
       if (!res.ok || !data.token) {
         setError(data.error || 'ورود ناموفق بود. لطفاً دوباره تلاش کنید.');
@@ -78,7 +91,6 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
 
   return (
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--ink)] flex flex-col">
-      {/* Minimal Top Bar */}
       <header className="h-14 sm:h-16 border-b border-[var(--hairline)] px-4 sm:px-6 flex items-center justify-between bg-[var(--surface)]">
         <Link
           href="/"
@@ -101,7 +113,9 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
         <div className="w-full max-w-md bg-[var(--surface)] border border-[var(--hairline)] rounded-xl p-6 sm:p-8 space-y-6">
           <div className="space-y-2">
             <div className="w-10 h-10 rounded-lg bg-[var(--pedestal)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
-              {isClaimMode ? (
+              {requiresTotp ? (
+                <KeyRound className="w-5 h-5" />
+              ) : isClaimMode ? (
                 <ShieldCheck className="w-5 h-5" />
               ) : (
                 <Lock className="w-5 h-5" />
@@ -111,16 +125,19 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
             <h1 className="text-lg sm:text-xl font-extrabold text-[var(--ink)]">
               {isClaimMode
                 ? 'تنظیم اولیه رمز عبور پنل مدیریت'
-                : 'ورود به پنل مدیریت فروشگاه'}
+                : requiresTotp
+                ? 'تایید هویت دوعاملی (2FA)'
+                : 'ورود به کنسول مدیریت و حسابداری'}
             </h1>
             <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
               {isClaimMode
-                ? 'برای اولین ورود، یک رمز عبور اختصاصی برای مدیریت نام سایت، لوگو و محصولات انتخاب کنید.'
-                : 'برای ویرایش تنظیمات برند، محصولات و اتصال Supabase رمز عبور مدیر را وارد کنید.'}
+                ? 'برای اولین ورود، یک رمز عبور اختصاصی برای مدیریت کامل فروشگاه، حسابداری و دیتابیس انتخاب کنید.'
+                : requiresTotp
+                ? 'کد ۶ رقمی برنامه Authenticator را برای تکمیل ورود وارد نمایید.'
+                : 'نام کاربری و رمز عبور خود را وارد کنید (مدیر اصلی: admin).'}
             </p>
           </div>
 
-          {/* Connection status line (clean unboxed text) */}
           <div className="text-[11px] text-[var(--ink-muted)] pb-3 border-b border-[var(--hairline)] flex flex-wrap items-center gap-2">
             <span>
               وضعیت پایگاه داده:{' '}
@@ -144,39 +161,81 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="admin-password-input"
-                className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5"
-              >
-                {isClaimMode ? 'انتخاب رمز عبور مدیر (حداقل ۶ کاراکتر)' : 'رمز عبور مدیر'}
-              </label>
-              <div className="relative">
+            {!isClaimMode && !requiresTotp && (
+              <div>
+                <label
+                  htmlFor="admin-username-input"
+                  className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5"
+                >
+                  نام کاربری مدیر
+                </label>
                 <input
-                  id="admin-password-input"
-                  type={showPassword ? 'text' : 'password'}
+                  id="admin-username-input"
+                  type="text"
+                  dir="ltr"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="admin"
+                  className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-sm font-mono-tech text-left text-[var(--ink)] outline-hidden focus:border-[var(--ink)]"
+                />
+              </div>
+            )}
+
+            {!requiresTotp && (
+              <div>
+                <label
+                  htmlFor="admin-password-input"
+                  className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5"
+                >
+                  {isClaimMode ? 'انتخاب رمز عبور مدیر (حداقل ۶ کاراکتر)' : 'رمز عبور'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-password-input"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoFocus
+                    dir="ltr"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 pl-11 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'مخفی کردن رمز' : 'نمایش رمز'}
+                    className="absolute left-1 top-1/2 -translate-y-1/2 min-w-[38px] min-h-[38px] flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {requiresTotp && (
+              <div>
+                <label
+                  htmlFor="admin-totp-input"
+                  className="block text-xs font-medium text-[var(--ink-muted)] mb-1.5"
+                >
+                  کد تایید ۶ رقمی (Authenticator)
+                </label>
+                <input
+                  id="admin-totp-input"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
                   required
                   autoFocus
                   dir="ltr"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 pl-11 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                  placeholder="123456"
+                  className="w-full min-h-[46px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 text-center tracking-[0.4em] text-base font-mono-tech text-[var(--ink)] outline-hidden focus:border-[var(--ink)]"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'مخفی کردن رمز' : 'نمایش رمز'}
-                  className="absolute left-1 top-1/2 -translate-y-1/2 min-w-[38px] min-h-[38px] flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
-                >
-                  {showPassword ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
-                </button>
               </div>
-            </div>
+            )}
 
             {isClaimMode && (
               <div>
@@ -208,13 +267,15 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
                 ? 'در حال بررسی...'
                 : isClaimMode
                 ? 'ثبت رمز عبور و ورود به پنل'
+                : requiresTotp
+                ? 'تایید کد و ورود'
                 : 'ورود به پنل مدیریت'}
             </button>
           </form>
 
           {status.envLocked && (
             <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
-              رمز ورود این محیط از طریق متغیر محیطی <code dir="ltr">ADMIN_PASSCODE</code> تعریف شده است.
+              رمز ورود مدیر اصلی از طریق متغیر محیطی <code dir="ltr">ADMIN_PASSCODE</code> تعریف شده است.
             </p>
           )}
         </div>

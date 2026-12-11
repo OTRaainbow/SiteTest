@@ -1,16 +1,26 @@
 import type {
   Product,
+  ProductAttribute,
   ProductColor,
   ProductVisualVariant,
   ColorPaletteSwatch,
 } from '@/data/products';
+import type { NavMenuItem, StoreSettingsConfig, MarketingSettingsConfig, SeoSettingsConfig } from '@/types/admin';
 
-export type { Product, ProductColor, ProductVisualVariant, ColorPaletteSwatch };
+export type {
+  Product,
+  ProductAttribute,
+  ProductColor,
+  ProductVisualVariant,
+  ColorPaletteSwatch,
+};
 
 export interface CategoryItem {
   id: string;
   name: string;
   count: number;
+  parentId?: string;
+  subcategories?: string[];
 }
 
 export interface BrandSettings {
@@ -91,6 +101,11 @@ export interface FooterSettings {
   servicePillars: ServicePillar[];
 }
 
+export interface NavigationSettings {
+  headerLinks: NavMenuItem[];
+  footerLinks: NavMenuItem[];
+}
+
 export interface SiteConfig {
   brand: BrandSettings;
   announcement: AnnouncementSettings;
@@ -98,6 +113,10 @@ export interface SiteConfig {
   categories: CategoryItem[];
   ralPalettes: ColorPaletteSwatch[];
   footer: FooterSettings;
+  navigation: NavigationSettings;
+  seo: SeoSettingsConfig;
+  marketing: MarketingSettingsConfig;
+  storeSettings: StoreSettingsConfig;
 }
 
 export interface StorefrontPayload {

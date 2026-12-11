@@ -10,8 +10,11 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Loader2,
 } from 'lucide-react';
-import { Product } from '@/data/products';
+import type { Product } from '@/data/products';
+import type { StoreSettingsConfig } from '@/types/admin';
+import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
 import { ProductVisual } from './ProductVisual';
 
 export interface CartItem {
@@ -24,33 +27,56 @@ interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   items: CartItem[];
+  storeSettings?: StoreSettingsConfig;
+  suggestedCouponCode?: string;
   onUpdateQuantity: (productId: number, newQty: number) => void;
   onRemoveItem: (productId: number) => void;
   onClearCart: () => void;
+  onOrderComplete?: () => void;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
   isOpen,
   onClose,
   items,
+  storeSettings = DEFAULT_SITE_CONFIG.storeSettings,
+  suggestedCouponCode,
   onUpdateQuantity,
   onRemoveItem,
   onClearCart,
+  onOrderComplete,
 }) => {
   const [step, setStep] = useState<'bag' | 'checkout' | 'confirmed'>('bag');
-  const [couponCode, setCouponCode] = useState('');
+  const [couponInput, setCouponInput] = useState<string | null>(null);
+  const couponCode = couponInput ?? (suggestedCouponCode || '');
   const [couponFeedback, setCouponFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string | undefined>(undefined);
+  const [discountAmount, setDiscountAmount] = useState(0);
   const [discountPercent, setDiscountPercent] = useState(0);
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
+
+  const enabledShipping = (storeSettings?.shippingMethods || []).filter((s) => s.enabled);
+  const enabledGateways = (storeSettings?.paymentGateways || []).filter((p) => p.enabled);
+
+  const [selectedShippingId, setSelectedShippingId] = useState<string>(
+    enabledShipping[0]?.id || 'standard'
+  );
+  const [selectedPaymentName, setSelectedPaymentName] = useState<string>(
+    enabledGateways[0]?.name || 'پرداخت در محل یا باربری (COD)'
+  );
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [formError, setFormError] = useState('');
-  const [orderNumber, setOrderNumber] = useState('MLN-1042');
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderNumber, setOrderNumber] = useState('MLN-1405-1042');
+  const [finalTotalPaid, setFinalTotalPaid] = useState<number | null>(null);
 
   if (!isOpen) return null;
 
@@ -58,42 +84,112 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
-  const discountAmount = Math.round((subtotal * discountPercent) / 100);
-  const freeShippingThreshold = 700000;
+  const currencyLabel = storeSettings?.currencyLabel || 'تومان';
+  const freeShippingThreshold = storeSettings?.freeShippingThreshold ?? 700000;
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - subtotal);
-  const freeShippingProgress = Math.min(
-    100,
-    Math.round((subtotal / freeShippingThreshold) * 100)
-  );
-  const shippingCost = remainingForFreeShipping === 0 || items.length === 0 ? 0 : 45000;
-  const total = subtotal - discountAmount + shippingCost;
+  const freeShippingProgress =
+    freeShippingThreshold > 0
+      ? Math.min(100, Math.round((subtotal / freeShippingThreshold) * 100))
+      : 100;
 
-  const handleApplyCoupon = (e: React.FormEvent) => {
+  const activeShippingObj =
+    enabledShipping.find((s) => s.id === selectedShippingId) || enabledShipping[0];
+  const baseShippingCost = activeShippingObj?.cost ?? 65000;
+  const shippingCost = remainingForFreeShipping === 0 || items.length === 0 ? 0 : baseShippingCost;
+
+  const effectiveDiscount = Math.min(subtotal, discountAmount);
+  const taxableBase = Math.max(0, subtotal - effectiveDiscount);
+  const taxRate = storeSettings?.taxEnabled ? storeSettings.taxRatePercent : 0;
+  const taxAmount = Math.round((taxableBase * taxRate) / 100);
+  const total = taxableBase + taxAmount + shippingCost;
+
+  const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = couponCode.trim().toLowerCase();
-    if (cleaned === 'molino' || cleaned === 'مولینو') {
-      setDiscountPercent(15);
+    if (!couponCode.trim()) return;
+    setCheckingCoupon(true);
+    setCouponFeedback(null);
+    try {
+      const res = await fetch('/api/storefront/coupons', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: couponCode.trim(),
+          subtotal,
+          categorySlugs: items.map((i) => i.product.categorySlug),
+          productIds: items.map((i) => i.product.id),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setDiscountAmount(0);
+        setDiscountPercent(0);
+        setAppliedCouponCode(undefined);
+        setCouponFeedback({
+          type: 'error',
+          message: data?.error || 'کد تخفیف معتبر نیست.',
+        });
+        return;
+      }
+      setAppliedCouponCode(data.code);
+      setDiscountAmount(Number(data.discountAmount || 0));
+      setDiscountPercent(Number(data.discountPercent || 0));
       setCouponFeedback({
         type: 'success',
-        message: 'کد تخفیف ۱۵ درصدی با موفقیت اعمال شد.',
+        message: `کد «${data.code}» (${data.title}) با موفقیت اعمال شد.`,
       });
-    } else {
+    } catch {
       setCouponFeedback({
         type: 'error',
-        message: 'کد معتبر نیست. برای تست از کد molino استفاده کنید.',
+        message: 'خطا در بررسی کد تخفیف.',
       });
+    } finally {
+      setCheckingCoupon(false);
     }
   };
 
-  const handleConfirmOrder = (e: React.FormEvent) => {
+  const handleConfirmOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim() || !customerPhone.trim() || !customerAddress.trim()) {
       setFormError('لطفاً نام، شماره تماس و نشانی تحویل را تکمیل نمایید.');
       return;
     }
     setFormError('');
-    setOrderNumber(`MLN-${Math.floor(1040 + Math.random() * 900)}`);
-    setStep('confirmed');
+    setSubmittingOrder(true);
+
+    try {
+      const res = await fetch('/api/storefront/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName,
+          customerPhone,
+          customerEmail,
+          shippingAddress: customerAddress,
+          postalCode,
+          paymentMethod: selectedPaymentName,
+          shippingMethod: activeShippingObj?.name || 'ارسال استاندارد',
+          couponCode: appliedCouponCode,
+          items: items.map((i) => ({
+            productId: i.product.id,
+            quantity: i.quantity,
+            selectedColor: i.selectedColor,
+          })),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFormError(data?.error || 'ثبت نهایی سفارش با خطا مواجه شد.');
+        return;
+      }
+      setOrderNumber(data.order.orderNumber);
+      setFinalTotalPaid(data.order.total);
+      setStep('confirmed');
+      if (onOrderComplete) onOrderComplete();
+    } catch {
+      setFormError('خطا در اتصال به سرور تسویه حساب.');
+    } finally {
+      setSubmittingOrder(false);
+    }
   };
 
   const resetAndClose = () => {
@@ -101,8 +197,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       onClearCart();
       setStep('bag');
       setDiscountPercent(0);
-      setCouponCode('');
+      setDiscountAmount(0);
+      setAppliedCouponCode(undefined);
+      setCouponInput(null);
       setCouponFeedback(null);
+      setFinalTotalPaid(null);
     }
     onClose();
   };
@@ -114,28 +213,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       aria-modal="true"
       aria-label="سبد خرید و تسویه حساب"
     >
-      {/* Backdrop */}
       <div
         onClick={resetAndClose}
         className="absolute inset-0 bg-black/55 backdrop-blur-xs transition-opacity"
       />
 
-      {/* Bottom Sheet on Phones / Side Drawer on Tablets & Desktops */}
       <div className="fixed inset-x-0 bottom-0 sm:inset-y-0 sm:left-0 sm:right-auto max-w-full flex">
         <div className="w-full sm:w-screen sm:max-w-md max-h-[90dvh] sm:max-h-full rounded-t-2xl sm:rounded-none bg-[var(--surface)] text-[var(--ink)] shadow-2xl border-t sm:border-t-0 sm:border-r border-[var(--hairline)] flex flex-col">
-          {/* Mobile Drag Handle */}
           <div
             className="sm:hidden w-10 h-1 rounded-full bg-[var(--ink-muted)]/30 mx-auto mt-2.5 shrink-0"
             aria-hidden="true"
           />
 
-          {/* Header */}
           <div className="px-5 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--hairline)] flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
               <ShoppingBag className="w-4 h-4 text-[var(--ink)]" />
               <h2 className="text-sm font-bold">
                 {step === 'checkout'
-                  ? 'تکمیل اطلاعات ارسال'
+                  ? 'تکمیل اطلاعات ارسال و پرداخت'
                   : step === 'confirmed'
                   ? 'تاییدیه ثبت سفارش'
                   : 'سبد خرید'}
@@ -155,13 +250,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </button>
           </div>
 
-          {/* Free Shipping Progress */}
           {step === 'bag' && (
             <div className="px-5 sm:px-6 py-3 bg-[var(--pedestal)] border-b border-[var(--hairline)] text-xs shrink-0">
               {remainingForFreeShipping > 0 ? (
                 <p className="text-[var(--ink-muted)] mb-2">
                   <span className="font-bold text-[var(--accent)] tabular-nums">
-                    {remainingForFreeShipping.toLocaleString('fa-IR')} تومان
+                    {remainingForFreeShipping.toLocaleString('fa-IR')} {currencyLabel}
                   </span>{' '}
                   دیگر تا ارسال رایگان سفارش
                 </p>
@@ -180,7 +274,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </div>
           )}
 
-          {/* Drawer Body */}
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-3.5">
             {step === 'confirmed' ? (
               <div className="py-8 space-y-5 text-center">
@@ -189,17 +282,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <div className="font-mono-tech text-xs text-[var(--ink-muted)]">
-                    سفارش #{orderNumber} ثبت شد
+                    سفارش #{orderNumber} در سیستم مالی ثبت شد
                   </div>
                   <h3 className="text-lg font-bold text-[var(--ink)]">
                     در حال آماده‌سازی و بسته‌بندی ایمن
                   </h3>
                   <p className="text-xs text-[var(--ink-muted)] leading-relaxed max-w-xs mx-auto">
-                    کارشناسان رنگ مولینو پیش از ارسال جهت تطابق نهایی فام و زمان تحویل با شماره{' '}
+                    سفارش شما با موفقیت در پنل مدیریت ثبت و موجودی انبار به‌روزرسانی شد. پیگیری از طریق شماره{' '}
                     <span dir="ltr" className="font-mono-tech text-[var(--ink)]">
                       {customerPhone}
                     </span>{' '}
-                    تماس می‌گیرند.
+                    انجام می‌شود.
                   </p>
                 </div>
 
@@ -209,9 +302,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <span className="font-semibold">{customerName}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-muted)]">مبلغ نهایی (پرداخت در محل):</span>
+                    <span className="text-[var(--ink-muted)]">روش پرداخت:</span>
+                    <span className="font-medium">{selectedPaymentName}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--ink-muted)]">مبلغ نهایی فاکتور:</span>
                     <span className="font-bold tabular-nums">
-                      {total.toLocaleString('fa-IR')} تومان
+                      {(finalTotalPaid ?? total).toLocaleString('fa-IR')} {currencyLabel}
                     </span>
                   </div>
                 </div>
@@ -251,11 +348,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span>بازگشت به سبد خرید</span>
                 </button>
 
-                <div className="p-3.5 rounded-xl bg-[var(--pedestal)] border border-[var(--hairline)] text-xs flex justify-between items-center">
-                  <span className="text-[var(--ink-muted)]">روش تسویه:</span>
-                  <span className="font-semibold">پرداخت در محل یا باربری (COD)</span>
-                </div>
-
                 <div className="space-y-3">
                   <div>
                     <label className="text-xs font-medium text-[var(--ink-muted)] block mb-1">
@@ -266,22 +358,37 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="مثال: علی احمدی"
-                      className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2.5 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)]"
+                      className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)]"
                     />
                   </div>
 
-                  <div>
-                    <label className="text-xs font-medium text-[var(--ink-muted)] block mb-1">
-                      شماره تماس همراه *
-                    </label>
-                    <input
-                      type="tel"
-                      dir="ltr"
-                      value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="09120000000"
-                      className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2.5 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-medium text-[var(--ink-muted)] block mb-1">
+                        شماره تماس همراه *
+                      </label>
+                      <input
+                        type="tel"
+                        dir="ltr"
+                        value={customerPhone}
+                        onChange={(e) => setCustomerPhone(e.target.value)}
+                        placeholder="09120000000"
+                        className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-[var(--ink-muted)] block mb-1">
+                        ایمیل (اختیاری)
+                      </label>
+                      <input
+                        type="email"
+                        dir="ltr"
+                        value={customerEmail}
+                        onChange={(e) => setCustomerEmail(e.target.value)}
+                        placeholder="mail@domain.com"
+                        className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
+                      />
+                    </div>
                   </div>
 
                   <div>
@@ -289,11 +396,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       نشانی دقیق ارسال *
                     </label>
                     <textarea
-                      rows={3}
+                      rows={2}
                       value={customerAddress}
                       onChange={(e) => setCustomerAddress(e.target.value)}
                       placeholder="شهر، خیابان، پلاک و واحد"
-                      className="w-full bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2.5 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] resize-none"
+                      className="w-full bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] resize-none"
                     />
                   </div>
 
@@ -307,9 +414,50 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       value={postalCode}
                       onChange={(e) => setPostalCode(e.target.value)}
                       placeholder="1234567890"
-                      className="w-full min-h-[44px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2.5 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
+                      className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3.5 py-2 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)] text-left"
                     />
                   </div>
+
+                  {enabledShipping.length > 0 && (
+                    <div>
+                      <label className="text-xs font-medium text-[var(--ink-muted)] block mb-1">
+                        روش ارسال
+                      </label>
+                      <select
+                        value={selectedShippingId}
+                        onChange={(e) => setSelectedShippingId(e.target.value)}
+                        className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs text-[var(--ink)] outline-hidden"
+                      >
+                        {enabledShipping.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.estimatedDays}) ·{' '}
+                            {remainingForFreeShipping === 0
+                              ? 'رایگان'
+                              : `${s.cost.toLocaleString('fa-IR')} ${currencyLabel}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {enabledGateways.length > 0 && (
+                    <div>
+                      <label className="text-xs font-medium text-[var(--ink-muted)] block mb-1">
+                        درگاه / روش پرداخت
+                      </label>
+                      <select
+                        value={selectedPaymentName}
+                        onChange={(e) => setSelectedPaymentName(e.target.value)}
+                        className="w-full min-h-[42px] bg-[var(--pedestal)] border border-[var(--hairline)] rounded-lg px-3 text-xs text-[var(--ink)] outline-hidden"
+                      >
+                        {enabledGateways.map((g) => (
+                          <option key={g.id} value={g.name}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {formError && (
@@ -337,7 +485,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <div className="text-xs font-bold text-[var(--ink)] mt-1 tabular-nums">
                       {(item.product.price * item.quantity).toLocaleString('fa-IR')}{' '}
                       <span className="text-[10px] font-normal text-[var(--ink-muted)]">
-                        تومان
+                        {currencyLabel}
                       </span>
                     </div>
                   </div>
@@ -381,7 +529,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             )}
           </div>
 
-          {/* Drawer Footer */}
           {step !== 'confirmed' && items.length > 0 && (
             <div className="p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-[var(--pedestal)] border-t border-[var(--hairline)] space-y-3.5 shrink-0">
               {step === 'bag' && (
@@ -389,16 +536,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <form onSubmit={handleApplyCoupon} className="flex gap-2">
                     <input
                       type="text"
-                      placeholder="کد تخفیف (کد تست: molino)"
+                      placeholder="کد تخفیف (مثال: MOLINO یا PRO500)"
                       value={couponCode}
-                      onChange={(e) => setCouponCode(e.target.value)}
+                      onChange={(e) => setCouponInput(e.target.value)}
                       className="flex-1 min-h-[42px] bg-[var(--surface)] border border-[var(--hairline)] rounded-lg px-3 py-2 text-xs text-[var(--ink)] outline-hidden focus:border-[var(--ink)]"
                     />
                     <button
                       type="submit"
+                      disabled={checkingCoupon}
                       className="min-h-[42px] bg-[var(--surface)] border border-[var(--hairline)] text-[var(--ink)] px-3.5 rounded-lg text-xs font-semibold hover:bg-[var(--canvas)] transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      اعمال کد
+                      {checkingCoupon ? '...' : 'اعمال کد'}
                     </button>
                   </form>
                   {couponFeedback && (
@@ -418,25 +566,39 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <div className="space-y-1.5 text-xs text-[var(--ink-muted)] tabular-nums">
                 <div className="flex justify-between">
                   <span>جمع کل کالاها:</span>
-                  <span>{subtotal.toLocaleString('fa-IR')} تومان</span>
+                  <span>
+                    {subtotal.toLocaleString('fa-IR')} {currencyLabel}
+                  </span>
                 </div>
-                {discountAmount > 0 && (
+                {effectiveDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-medium">
                     <span>تخفیف ({discountPercent.toLocaleString('fa-IR')}٪):</span>
-                    <span>- {discountAmount.toLocaleString('fa-IR')} تومان</span>
+                    <span>
+                      - {effectiveDiscount.toLocaleString('fa-IR')} {currencyLabel}
+                    </span>
+                  </div>
+                )}
+                {taxAmount > 0 && (
+                  <div className="flex justify-between">
+                    <span>مالیات بر ارزش افزوده ({taxRate.toLocaleString('fa-IR')}٪):</span>
+                    <span>
+                      {taxAmount.toLocaleString('fa-IR')} {currencyLabel}
+                    </span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>ارسال:</span>
+                  <span>ارسال ({activeShippingObj?.name || 'استاندارد'}):</span>
                   <span>
                     {shippingCost === 0
                       ? 'رایگان'
-                      : `${shippingCost.toLocaleString('fa-IR')} تومان`}
+                      : `${shippingCost.toLocaleString('fa-IR')} ${currencyLabel}`}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm font-extrabold text-[var(--ink)] border-t border-[var(--hairline)] pt-2">
                   <span>مبلغ قابل پرداخت:</span>
-                  <span>{total.toLocaleString('fa-IR')} تومان</span>
+                  <span>
+                    {total.toLocaleString('fa-IR')} {currencyLabel}
+                  </span>
                 </div>
               </div>
 
@@ -452,10 +614,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <button
                   type="submit"
                   form="checkout-form"
-                  className="w-full min-h-[46px] bg-[var(--cta-bg)] text-[var(--cta-text)] hover:opacity-90 rounded-lg text-xs font-bold transition-opacity cursor-pointer flex items-center justify-center gap-2"
+                  disabled={submittingOrder}
+                  className="w-full min-h-[46px] bg-[var(--cta-bg)] text-[var(--cta-text)] hover:opacity-90 rounded-lg text-xs font-bold transition-opacity cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
                 >
-                  <span>ثبت نهایی سفارش</span>
-                  <CheckCircle2 className="w-4 h-4" />
+                  {submittingOrder ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>در حال ثبت نهایی سفارش...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>ثبت نهایی سفارش</span>
+                      <CheckCircle2 className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               )}
             </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Star,
@@ -12,8 +12,11 @@ import {
   Layers,
   Plus,
   Minus,
+  MessageSquare,
+  Send,
 } from 'lucide-react';
-import { Product } from '@/data/products';
+import type { Product } from '@/data/products';
+import type { ProductReviewRecord } from '@/types/admin';
 import { ProductVisual } from './ProductVisual';
 
 interface QuickViewModalProps {
@@ -32,10 +35,40 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
   const [selectedColorIdx, setSelectedColorIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [isAdded, setIsAdded] = useState(false);
+  const [activeGalleryUrl, setActiveGalleryUrl] = useState<string | null>(null);
+
+  const [reviews, setReviews] = useState<ProductReviewRecord[]>([]);
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [reviewKind, setReviewKind] = useState<'review' | 'question'>('review');
+  const [reviewAuthor, setReviewAuthor] = useState('');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSentMsg, setReviewSentMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen || !product) return;
+    let active = true;
+    fetch(`/api/storefront/reviews?productId=${product.id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.reviews) setReviews(d.reviews);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, product]);
 
   if (!isOpen || !product) return null;
 
   const activeColor = product.colors[selectedColorIdx] || product.colors[0];
+  const displayProduct = activeGalleryUrl
+    ? { ...product, image: activeGalleryUrl, visualVariant: 'photo' as const }
+    : product;
+  const galleryImages = [
+    ...(product.image ? [product.image] : []),
+    ...(product.gallery || []),
+  ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
 
   const handleAdd = () => {
     if (!product.inStock) return;
@@ -48,6 +81,32 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
     }, 950);
   };
 
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewComment.trim()) return;
+    const res = await fetch('/api/storefront/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId: product.id,
+        productTitle: product.title,
+        authorName: reviewAuthor || 'مشتری مولینو',
+        rating: reviewRating,
+        comment: reviewComment,
+        kind: reviewKind,
+      }),
+    });
+    if (res.ok) {
+      setReviewComment('');
+      setReviewAuthor('');
+      setShowReviewForm(false);
+      setReviewSentMsg('دیدگاه شما ثبت شد و پس از تایید مدیر منتشر می‌شود.');
+    }
+  };
+
+  const stockQty = product.stockQty ?? (product.inStock ? 25 : 0);
+  const lowStock = product.inStock && stockQty <= (product.lowStockThreshold ?? 5);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-xs"
@@ -56,13 +115,11 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
       aria-labelledby="pdp-modal-title"
     >
       <div className="bg-[var(--surface)] text-[var(--ink)] rounded-t-2xl sm:rounded-xl shadow-2xl max-w-4xl w-full overflow-hidden border border-[var(--hairline)] flex flex-col max-h-[90dvh]">
-        {/* Mobile Bottom Sheet Drag Handle */}
         <div
           className="sm:hidden w-10 h-1 rounded-full bg-[var(--ink-muted)]/30 mx-auto mt-2.5 shrink-0"
           aria-hidden="true"
         />
 
-        {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--hairline)] shrink-0">
           <div className="text-xs text-[var(--ink-muted)] font-medium truncate">
             {product.category} · <span className="font-mono-tech">{product.sku}</span>
@@ -76,20 +133,40 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable Content (Stacked on Phone, 2-Column Split on Tablet & Desktop) */}
         <div className="p-5 sm:p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 items-start">
-          {/* Left Visual Pedestal (5 cols on tablet/desktop) */}
           <div className="md:col-span-5 md:sticky md:top-0 space-y-3">
             <div className="w-full max-w-[260px] mx-auto md:max-w-none aspect-1/1.1 rounded-xl overflow-hidden bg-[var(--pedestal)] border border-[var(--hairline)]">
-              <ProductVisual product={product} accentHex={activeColor?.hex} />
+              <ProductVisual product={displayProduct} accentHex={activeColor?.hex} />
             </div>
+
+            {galleryImages.length > 1 && (
+              <div className="flex items-center justify-center md:justify-start gap-2 overflow-x-auto pb-1">
+                {galleryImages.map((imgUrl, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setActiveGalleryUrl(imgUrl)}
+                    className={`w-12 h-12 rounded-lg overflow-hidden border cursor-pointer shrink-0 ${
+                      (activeGalleryUrl || product.image) === imgUrl
+                        ? 'border-[var(--ink)]'
+                        : 'border-[var(--hairline)] opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={imgUrl}
+                      alt={`${product.title} - تصویر ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex items-center justify-center md:justify-start gap-2 text-xs text-[var(--ink-muted)]">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>دارای گواهی استاندارد ملی و تضمین تطابق فام</span>
             </div>
           </div>
 
-          {/* Right Purchase Details (7 cols on tablet/desktop) */}
           <div className="md:col-span-7 space-y-4 sm:space-y-5 text-right">
             <div className="space-y-2">
               <h2
@@ -111,17 +188,22 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
                 <span aria-hidden="true">·</span>
                 <span
                   className={`font-medium ${
-                    product.inStock
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-red-600 dark:text-red-400'
+                    !product.inStock
+                      ? 'text-red-600 dark:text-red-400'
+                      : lowStock
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
                   }`}
                 >
-                  {product.inStock ? 'موجود در انبار' : 'ناموجود'}
+                  {!product.inStock
+                    ? 'ناموجود'
+                    : lowStock
+                    ? `موجودی محدود (${stockQty.toLocaleString('fa-IR')} عدد)`
+                    : 'موجود در انبار'}
                 </span>
               </div>
             </div>
 
-            {/* Price Box */}
             <div className="p-3.5 sm:p-4 rounded-xl bg-[var(--pedestal)] border border-[var(--hairline)] flex items-baseline justify-between">
               <span className="text-xs text-[var(--ink-muted)]">قیمت مصرف‌کننده</span>
               <div className="flex items-baseline gap-2 tabular-nums">
@@ -143,7 +225,6 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
               {product.description}
             </p>
 
-            {/* Color Variant Selection */}
             {product.colors.length > 0 && (
               <div className="space-y-2.5">
                 <div className="text-xs font-semibold text-[var(--ink)]">
@@ -175,7 +256,6 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
               </div>
             )}
 
-            {/* Technical Specs */}
             <div className="border border-[var(--hairline)] rounded-xl p-4 space-y-2.5 bg-[var(--canvas)]">
               <div className="text-xs font-bold text-[var(--ink)] flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5" />
@@ -206,10 +286,104 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Live Approved Reviews & Q&A Section */}
+            <div className="border-t border-[var(--hairline)] pt-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-[var(--ink)] flex items-center gap-1.5">
+                  <MessageSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>دیدگاه‌ها و پرسش‌های مشتریان ({reviews.length.toLocaleString('fa-IR')})</span>
+                </div>
+                <button
+                  onClick={() => setShowReviewForm((v) => !v)}
+                  className="text-xs text-[var(--accent)] font-semibold hover:underline cursor-pointer"
+                >
+                  {showReviewForm ? 'انصراف' : 'ثبت نظر یا پرسش'}
+                </button>
+              </div>
+
+              {reviewSentMsg && (
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                  {reviewSentMsg}
+                </p>
+              )}
+
+              {showReviewForm && (
+                <form
+                  onSubmit={handleSubmitReview}
+                  className="p-3 rounded-xl bg-[var(--pedestal)] border border-[var(--hairline)] space-y-2.5 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={reviewAuthor}
+                      onChange={(e) => setReviewAuthor(e.target.value)}
+                      placeholder="نام شما"
+                      className="rounded-lg bg-[var(--surface)] border border-[var(--hairline)] px-2.5 py-2 outline-hidden"
+                    />
+                    <select
+                      value={reviewKind}
+                      onChange={(e) => setReviewKind(e.target.value as 'review' | 'question')}
+                      className="rounded-lg bg-[var(--surface)] border border-[var(--hairline)] px-2.5 py-2 outline-hidden"
+                    >
+                      <option value="review">ثبت دیدگاه</option>
+                      <option value="question">پرسش فنی</option>
+                    </select>
+                    <select
+                      value={reviewRating}
+                      onChange={(e) => setReviewRating(Number(e.target.value))}
+                      className="rounded-lg bg-[var(--surface)] border border-[var(--hairline)] px-2.5 py-2 outline-hidden"
+                    >
+                      <option value={5}>۵ ستاره</option>
+                      <option value={4}>۴ ستاره</option>
+                      <option value={3}>۳ ستاره</option>
+                    </select>
+                  </div>
+                  <textarea
+                    rows={2}
+                    required
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="تجربه مصرف یا سوال فنی خود را بنویسید..."
+                    className="w-full rounded-lg bg-[var(--surface)] border border-[var(--hairline)] p-2.5 outline-hidden resize-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] font-semibold cursor-pointer"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>ارسال برای تایید</span>
+                  </button>
+                </form>
+              )}
+
+              {reviews.length > 0 && (
+                <div className="space-y-2">
+                  {reviews.slice(0, 3).map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="p-3 rounded-xl bg-[var(--canvas)] border border-[var(--hairline)] text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                        <span className="font-semibold text-[var(--ink)]">
+                          {rev.authorName} · {rev.kind === 'question' ? 'پرسش فنی' : `${rev.rating} از ۵`}
+                        </span>
+                        <span>{new Date(rev.createdAt).toLocaleDateString('fa-IR')}</span>
+                      </div>
+                      <p className="text-[var(--ink)] leading-relaxed">{rev.comment}</p>
+                      {rev.adminReply && (
+                        <div className="pr-3 border-r-2 border-[var(--accent)] text-[11px] text-[var(--ink-muted)]">
+                          پاسخ مولینو: {rev.adminReply}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Sticky Bottom Purchase Bar (Thumb Reach + Safe Area) */}
         <div className="px-5 sm:px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-[var(--surface)] border-t border-[var(--hairline)] flex items-center gap-3 shrink-0">
           <div className="inline-flex items-center border border-[var(--hairline)] rounded-lg bg-[var(--pedestal)]">
             <button

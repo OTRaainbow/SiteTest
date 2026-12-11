@@ -111,7 +111,15 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     },
     featuredProductId: 1,
   },
-  categories: CATEGORIES,
+  categories: CATEGORIES.map((c) => ({
+    ...c,
+    subcategories:
+      c.id === 'architectural-paint'
+        ? ['اکریلیک داخلی', 'نمای سیلیکونی']
+        : c.id === 'industrial-epoxy'
+        ? ['اپوکسی کف', 'ضدخوردگی']
+        : [],
+  })),
   ralPalettes: COLOR_PALETTES,
   footer: {
     aboutText:
@@ -139,5 +147,170 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
         desc: 'بازبینی دقیق فام ساخته‌شده پیش از ارسال نهایی',
       },
     ],
+  },
+  navigation: {
+    headerLinks: [
+      {
+        id: 'nav-catalog',
+        label: 'کاتالوگ محصولات',
+        href: '#products-section',
+        type: 'anchor',
+        visible: true,
+      },
+      {
+        id: 'nav-ral',
+        label: 'استودیو رنگ RAL',
+        href: '#ral-modal',
+        type: 'modal',
+        visible: true,
+      },
+      {
+        id: 'nav-calc',
+        label: 'محاسبه‌گر متراژ',
+        href: '#studio-tools-section',
+        type: 'anchor',
+        visible: true,
+      },
+      {
+        id: 'nav-blog',
+        label: 'مجله و آموزش',
+        href: '/blog',
+        type: 'blog',
+        visible: true,
+      },
+      {
+        id: 'nav-about',
+        label: 'درباره ما',
+        href: '/pages/about-us',
+        type: 'page',
+        targetSlug: 'about-us',
+        visible: true,
+      },
+    ],
+    footerLinks: [
+      {
+        id: 'f-about',
+        label: 'درباره مولینو',
+        href: '/pages/about-us',
+        type: 'page',
+        targetSlug: 'about-us',
+        visible: true,
+      },
+      {
+        id: 'f-contact',
+        label: 'تماس با ما و پشتیبانی',
+        href: '/pages/contact-us',
+        type: 'page',
+        targetSlug: 'contact-us',
+        visible: true,
+      },
+      {
+        id: 'f-faq',
+        label: 'پرسش‌های متداول',
+        href: '/pages/faq',
+        type: 'page',
+        targetSlug: 'faq',
+        visible: true,
+      },
+      {
+        id: 'f-blog',
+        label: 'مقالات فنی رنگ و پوشش',
+        href: '/blog',
+        type: 'blog',
+        visible: true,
+      },
+    ],
+  },
+  seo: {
+    siteUrl: 'https://molino-paint.vercel.app',
+    defaultOgImage: STUDIO_MEDIA.heroArchitectural,
+    canonicalBase: 'https://molino-paint.vercel.app',
+    robotsIndex: true,
+    sitemapIncludeProducts: true,
+    sitemapIncludePages: true,
+    sitemapIncludeBlog: true,
+  },
+  marketing: {
+    activeCampaignEnabled: true,
+    activeCampaignBadge: 'جشنواره پروژه‌های پاییزی',
+    activeCampaignTitle: '۱۵٪ تخفیف ویژه سفارش‌های معماری و ابزار اجرا',
+    activeCampaignSubtitle:
+      'با ثبت کد تخفیف MOLINO روی سبدهای بالای ۳۰۰ هزار تومان از ارسال ایمن و محاسبه دقیق RAL بهره‌مند شوید.',
+    activeCampaignCta: 'استفاده از کد تخفیف',
+    activeCampaignCode: 'MOLINO',
+    specialOfferProductIds: [1, 3, 7],
+  },
+  storeSettings: {
+    currencyLabel: 'تومان',
+    currencyCode: 'IRT',
+    taxEnabled: true,
+    taxRatePercent: 10,
+    taxId: 'MLN-4109823411',
+    freeShippingThreshold: 700000,
+    contactEmail: 'support@molino-paint.ir',
+    shippingMethods: [
+      {
+        id: 'tehran-express',
+        name: 'پیک تخصصی تهران (ارسال همان‌روز)',
+        cost: 65000,
+        estimatedDays: '۱ روز کاری',
+        enabled: true,
+      },
+      {
+        id: 'iran-freight',
+        name: 'باربری و تیپاکس سراسری گالن‌های رنگ',
+        cost: 95000,
+        estimatedDays: '۲ تا ۴ روز کاری',
+        enabled: true,
+      },
+      {
+        id: 'warehouse-pickup',
+        name: 'تحویل حضوری از انبار سهروردی',
+        cost: 0,
+        estimatedDays: 'آماده در ۲ ساعت',
+        enabled: true,
+      },
+    ],
+    paymentGateways: [
+      {
+        id: 'cod',
+        name: 'پرداخت در محل / کارت‌خوان سیار',
+        provider: 'cod',
+        enabled: true,
+        sandbox: false,
+        merchantLabel: 'تحویل در محل یا باربری',
+      },
+      {
+        id: 'zarinpal',
+        name: 'درگاه پرداخت اینترنتی زرین‌پال',
+        provider: 'zarinpal',
+        enabled: true,
+        sandbox: true,
+        merchantLabel: 'Zarinpal Sandbox',
+      },
+      {
+        id: 'saman',
+        name: 'درگاه پرداخت بانک سامان (سپ)',
+        provider: 'saman',
+        enabled: false,
+        sandbox: true,
+        merchantLabel: 'SEP Test Terminal',
+      },
+    ],
+    emailNotifications: {
+      onOrder: true,
+      onShipping: true,
+      onLowStock: true,
+      adminEmail: 'orders@molino-paint.ir',
+    },
+    smsNotifications: {
+      enabled: true,
+      senderNumber: '3000884400',
+      onOrder: true,
+      onShipping: true,
+    },
+    termsAndConditions:
+      'تمامی سفارش‌های ترکیب کامپیوتری فام RAL پس از تایید کد رنگ با کارشناس آزمایشگاه تولید و در بسته‌بندی ضدضربه ارسال می‌شوند.',
+    maintenanceMode: false,
   },
 };

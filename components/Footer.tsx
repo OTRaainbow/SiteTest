@@ -3,16 +3,18 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { ShieldCheck, Truck, RotateCcw, Headphones, Phone, MapPin, Check } from 'lucide-react';
-import type { BrandSettings, CategoryItem, FooterSettings } from '@/types/cms';
+import type { BrandSettings, CategoryItem, FooterSettings, NavigationSettings } from '@/types/cms';
 import { DEFAULT_SITE_CONFIG } from '@/data/defaultConfig';
 
 interface FooterProps {
   brand?: BrandSettings;
   footer?: FooterSettings;
   categories?: CategoryItem[];
+  navigation?: NavigationSettings;
   onCategorySelect: (catId: string) => void;
   onOpenColorPicker: () => void;
   onOpenCodeModal: () => void;
+  onOpenSupport?: () => void;
 }
 
 const PILLAR_ICONS = [Truck, Headphones, ShieldCheck, RotateCcw];
@@ -21,9 +23,11 @@ export const Footer: React.FC<FooterProps> = ({
   brand = DEFAULT_SITE_CONFIG.brand,
   footer = DEFAULT_SITE_CONFIG.footer,
   categories = DEFAULT_SITE_CONFIG.categories,
+  navigation = DEFAULT_SITE_CONFIG.navigation,
   onCategorySelect,
   onOpenColorPicker,
   onOpenCodeModal,
+  onOpenSupport,
 }) => {
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
@@ -32,6 +36,10 @@ export const Footer: React.FC<FooterProps> = ({
     footer.servicePillars.length > 0
       ? footer.servicePillars
       : DEFAULT_SITE_CONFIG.footer.servicePillars;
+
+  const footerLinks = (
+    navigation?.footerLinks || DEFAULT_SITE_CONFIG.navigation?.footerLinks || []
+  ).filter((l) => l.visible !== false);
 
   const handleSubscribe = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,7 +51,6 @@ export const Footer: React.FC<FooterProps> = ({
 
   return (
     <footer className="bg-[var(--surface)] border-t border-[var(--hairline)] pt-14 pb-8 text-[var(--ink-muted)]">
-      {/* 4 Architectural Trust Pillars */}
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pb-12 border-b border-[var(--hairline)]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
           {pillars.map((pillar, idx) => {
@@ -61,9 +68,7 @@ export const Footer: React.FC<FooterProps> = ({
         </div>
       </div>
 
-      {/* Main Footer Grid */}
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-12 gap-8 text-xs">
-        {/* Brand Column (4 cols) */}
         <div className="md:col-span-4 space-y-3">
           <div className="flex items-center gap-2.5">
             {brand.logoUrl &&
@@ -96,7 +101,6 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
         </div>
 
-        {/* Categories (3 cols) */}
         <div className="md:col-span-3 space-y-3">
           <h4 className="font-bold text-[var(--ink)] text-xs">
             گروه‌های تخصصی رنگ
@@ -125,10 +129,16 @@ export const Footer: React.FC<FooterProps> = ({
           </ul>
         </div>
 
-        {/* Studio & Theme Links (2 cols) */}
         <div className="md:col-span-2 space-y-3">
-          <h4 className="font-bold text-[var(--ink)] text-xs">ابزارها و مدیریت</h4>
+          <h4 className="font-bold text-[var(--ink)] text-xs">برگه‌ها و خدمات</h4>
           <ul className="space-y-2.5">
+            {footerLinks.slice(0, 5).map((item) => (
+              <li key={item.id}>
+                <Link href={item.href} className="hover:text-[var(--ink)] transition-colors">
+                  {item.label}
+                </Link>
+              </li>
+            ))}
             <li>
               <button
                 onClick={onOpenColorPicker}
@@ -137,22 +147,16 @@ export const Footer: React.FC<FooterProps> = ({
                 استودیو رنگ RAL
               </button>
             </li>
-            <li>
-              <a
-                href="#studio-tools-section"
-                className="hover:text-[var(--ink)] transition-colors"
-              >
-                محاسبه‌گر لیتراژ رنگ
-              </a>
-            </li>
-            <li>
-              <button
-                onClick={onOpenCodeModal}
-                className="hover:text-[var(--ink)] transition-colors text-right cursor-pointer"
-              >
-                پکیج قالب وردپرس (ZIP)
-              </button>
-            </li>
+            {onOpenSupport && (
+              <li>
+                <button
+                  onClick={onOpenSupport}
+                  className="hover:text-[var(--ink)] transition-colors text-right cursor-pointer"
+                >
+                  ثبت تیکت پشتیبانی
+                </button>
+              </li>
+            )}
             <li>
               <Link
                 href="/admin"
@@ -164,7 +168,6 @@ export const Footer: React.FC<FooterProps> = ({
           </ul>
         </div>
 
-        {/* Newsletter (3 cols) */}
         <div className="md:col-span-3 space-y-3">
           <h4 className="font-bold text-[var(--ink)] text-xs">
             {footer.newsletterTitle}
@@ -196,16 +199,18 @@ export const Footer: React.FC<FooterProps> = ({
         </div>
       </div>
 
-      {/* Quiet Copyright */}
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 border-t border-[var(--hairline)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px]">
         <div>{footer.copyrightText}</div>
-        <div className="flex items-center gap-6">
-          <a href="#products-section" className="hover:text-[var(--ink)] transition-colors">
-            فروشگاه
-          </a>
-          <a href="#studio-tools-section" className="hover:text-[var(--ink)] transition-colors">
-            محاسبه‌گر
-          </a>
+        <div className="flex flex-wrap items-center gap-5">
+          <Link href="/pages/about-us" className="hover:text-[var(--ink)] transition-colors">
+            درباره ما
+          </Link>
+          <Link href="/pages/contact-us" className="hover:text-[var(--ink)] transition-colors">
+            تماس با ما
+          </Link>
+          <Link href="/blog" className="hover:text-[var(--ink)] transition-colors">
+            وبلاگ فنی
+          </Link>
           <Link href="/admin" className="hover:text-[var(--ink)] transition-colors">
             مدیریت سایت
           </Link>
@@ -213,7 +218,7 @@ export const Footer: React.FC<FooterProps> = ({
             onClick={onOpenCodeModal}
             className="hover:text-[var(--ink)] transition-colors cursor-pointer"
           >
-            مستندات وردپرس
+            پکیج وردپرس
           </button>
         </div>
       </div>

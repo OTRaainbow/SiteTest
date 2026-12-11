@@ -13,11 +13,18 @@ export interface ProductColor {
   ral?: string;
 }
 
+export interface ProductAttribute {
+  name: string;
+  values: string[];
+}
+
 export interface Product {
   id: number;
   title: string;
+  slug?: string;
   category: string;
   categorySlug: string;
+  subcategory?: string;
   price: number;
   oldPrice?: number;
   rating: number;
@@ -25,6 +32,7 @@ export interface Product {
   sku: string;
   badge?: string;
   image?: string;
+  gallery?: string[];
   visualVariant: ProductVisualVariant;
   description: string;
   volume: string;
@@ -32,7 +40,18 @@ export interface Product {
   dryingTime: string;
   finishType: string;
   colors: ProductColor[];
+  tags?: string[];
+  attributes?: ProductAttribute[];
   inStock: boolean;
+  stockQty?: number;
+  lowStockThreshold?: number;
+  isFeatured?: boolean;
+  isBestseller?: boolean;
+  isActive?: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
+  canonicalUrl?: string;
+  noIndex?: boolean;
 }
 
 export interface ColorPaletteSwatch {
@@ -58,8 +77,10 @@ export const PRODUCTS: Product[] = [
   {
     id: 1,
     title: 'رنگ اکریلیک مات پایه آب پرمیوم مولینو',
+    slug: 'molino-premium-matte-acrylic',
     category: 'رنگ ساختمانی',
     categorySlug: 'architectural-paint',
+    subcategory: 'اکریلیک داخلی',
     price: 345000,
     oldPrice: 390000,
     rating: 5,
@@ -67,6 +88,7 @@ export const PRODUCTS: Product[] = [
     sku: 'MLN-ACR-01',
     badge: 'پرفروش‌ترین',
     image: STUDIO_MEDIA.acrylicPaint,
+    gallery: [STUDIO_MEDIA.acrylicPaint, STUDIO_MEDIA.heroArchitectural],
     visualVariant: 'photo',
     description:
       'رنگ اکریلیک ۱۰۰٪ خالص با تکنولوژی نانو، بدون بو و عاری از حلال‌های آلی فرار. پوشش‌دهی فوق‌العاده و قابلیت شستشوی کامل مناسب سطوح گچی، سیمانی و کناف داخلی.',
@@ -81,18 +103,33 @@ export const PRODUCTS: Product[] = [
       { name: 'خاکی معماری', hex: '#B9AC98', ral: 'RAL 7032' },
       { name: 'سبز مریم‌گلی', hex: '#94A187', ral: 'RAL 6011' },
     ],
+    tags: ['اکریلیک', 'بدون بو', 'قابل شستشو'],
+    attributes: [
+      { name: 'حجم بسته‌بندی', values: ['گالن ۴ لیتری', 'دبه ۱۰ لیتری'] },
+      { name: 'درجه درخشش', values: ['مات مخملی', 'پوسته تخم‌مرغی'] },
+    ],
     inStock: true,
+    stockQty: 42,
+    lowStockThreshold: 8,
+    isFeatured: true,
+    isBestseller: true,
+    isActive: true,
+    seoTitle: 'خرید رنگ اکریلیک مات پایه آب پرمیوم مولینو',
+    seoDescription: 'رنگ اکریلیک بدون بو و قابل شستشو با قابلیت ترکیب کامپیوتری کد RAL.',
   },
   {
     id: 2,
     title: 'رنگ روغنی براق آلکیدی سوپر لوکس',
+    slug: 'molino-super-gloss-alkyd',
     category: 'رنگ روغنی',
     categorySlug: 'oil-paint',
+    subcategory: 'آلکیدی چوب و فلز',
     price: 410000,
     rating: 5,
     reviewsCount: 18,
     sku: 'MLN-ALK-02',
     image: STUDIO_MEDIA.alkydEnamel,
+    gallery: [STUDIO_MEDIA.alkydEnamel],
     visualVariant: 'photo',
     description:
       'رزین آلکیدی با بالاترین براقیت و انعکاس نور، مقاومت مکانیکی و جوی استثنایی در برابر تابش آفتاب و رطوبت. ایده‌آل برای درب‌ها، قرنیز چوبی و سازه‌های فلزی.',
@@ -106,13 +143,21 @@ export const PRODUCTS: Product[] = [
       { name: 'مشکی زاغ', hex: '#1A1A1A', ral: 'RAL 9005' },
       { name: 'سرمه‌ای درباری', hex: '#1E3A8A', ral: 'RAL 5002' },
     ],
+    tags: ['آلکیدی', 'ضد UV', 'چوب و فلز'],
     inStock: true,
+    stockQty: 19,
+    lowStockThreshold: 5,
+    isFeatured: true,
+    isBestseller: false,
+    isActive: true,
   },
   {
     id: 3,
     title: 'رنگ اپوکسی خودتراز کف صنعتی دوجزئی',
+    slug: 'molino-industrial-self-leveling-epoxy',
     category: 'رنگ صنعتی و اپوکسی',
     categorySlug: 'industrial-epoxy',
+    subcategory: 'اپوکسی کف',
     price: 1850000,
     oldPrice: 2100000,
     rating: 5,
@@ -120,6 +165,7 @@ export const PRODUCTS: Product[] = [
     sku: 'MLN-EPX-03',
     badge: 'صنعتی درجه ۱',
     image: STUDIO_MEDIA.epoxyCoating,
+    gallery: [STUDIO_MEDIA.epoxyCoating],
     visualVariant: 'photo',
     description:
       'پوشش فوق‌مقاوم پلی‌آمین اپوکسی بدون حلال (Solvent-Free). مقاومت بسیار بالا در برابر تردد سنگین، ریزش روغن، اسیدها و مواد شوینده صنعتی.',
@@ -133,18 +179,27 @@ export const PRODUCTS: Product[] = [
       { name: 'آبی ترافیکی', hex: '#2271B3', ral: 'RAL 5015' },
       { name: 'سبز کارگاهی', hex: '#4D6F39', ral: 'RAL 6010' },
     ],
+    tags: ['اپوکسی', 'کف صنعتی', 'دوجزئی'],
     inStock: true,
+    stockQty: 14,
+    lowStockThreshold: 4,
+    isFeatured: true,
+    isBestseller: true,
+    isActive: true,
   },
   {
     id: 4,
     title: 'اسپری رنگ نسوز ۶۰۰ درجه مات مشکی',
+    slug: 'molino-heat-resistant-spray-600c',
     category: 'اسپری رنگ',
     categorySlug: 'spray-paint',
+    subcategory: 'اسپری حرارتی',
     price: 145000,
     rating: 4,
     reviewsCount: 31,
     sku: 'MLN-SPR-04',
     image: STUDIO_MEDIA.sprayCan,
+    gallery: [STUDIO_MEDIA.sprayCan],
     visualVariant: 'photo',
     description:
       'فرمولاسیون پیشرفته بر پایه رزین‌های سیلیکونی مقاوم تا دمای ۶۰۰ درجه سانتی‌گراد. مناسب برای لوله‌های اگزوز، شومینه، باربیکیو و قطعات فلزی داغ.',
@@ -156,19 +211,28 @@ export const PRODUCTS: Product[] = [
       { name: 'مشکی مات حرارتی', hex: '#222222', ral: 'RAL 9004' },
       { name: 'نقره‌ای آلومینیومی', hex: '#BFC2C7', ral: 'RAL 9006' },
     ],
+    tags: ['اسپری', 'نسوز', 'سیلیکونی'],
     inStock: true,
+    stockQty: 3,
+    lowStockThreshold: 6,
+    isFeatured: false,
+    isBestseller: false,
+    isActive: true,
   },
   {
     id: 5,
     title: 'ست غلطک میکروفایبر و قلم‌موی چوب راش',
+    slug: 'molino-microfiber-roller-beech-set',
     category: 'ابزارآلات و لوازم نقاشی',
     categorySlug: 'tools-brushes',
+    subcategory: 'ست ابزار اجرا',
     price: 245000,
     rating: 5,
     reviewsCount: 15,
     sku: 'MLN-ROL-05',
     badge: 'پیشنهاد استادکار',
     image: STUDIO_MEDIA.rollerBrush,
+    gallery: [STUDIO_MEDIA.rollerBrush],
     visualVariant: 'photo',
     description:
       'ست حرفه‌ای شامل غلطک ۲۰ سانتی‌متری بدون پرز با جذب یکنواخت رنگ و قلم‌موی دسته راش روغن‌خورده برای برش دقیق خطوط کنج و قرنیز.',
@@ -177,13 +241,21 @@ export const PRODUCTS: Product[] = [
     dryingTime: 'شستشوی آسان با آب یا حلال',
     finishType: 'اجرای ابریشمی بدون رد قلم',
     colors: [{ name: 'چوب راش و الیاف سفید', hex: '#C69F73' }],
+    tags: ['غلطک', 'قلم‌مو', 'چوب راش'],
     inStock: true,
+    stockQty: 31,
+    lowStockThreshold: 6,
+    isFeatured: false,
+    isBestseller: true,
+    isActive: true,
   },
   {
     id: 6,
     title: 'قلم‌موی دست‌ساز موی طبیعی شماره ۳ معماری',
+    slug: 'molino-artisan-natural-brush-3',
     category: 'ابزارآلات و لوازم نقاشی',
     categorySlug: 'tools-brushes',
+    subcategory: 'قلم‌مو',
     price: 95000,
     rating: 4,
     reviewsCount: 19,
@@ -199,13 +271,21 @@ export const PRODUCTS: Product[] = [
       { name: 'چوب راش طبیعی', hex: '#8B5A2B' },
       { name: 'آبنوس تیره', hex: '#2D2926' },
     ],
-    inStock: true,
+    tags: ['قلم‌مو', 'موی طبیعی'],
+    inStock: false,
+    stockQty: 0,
+    lowStockThreshold: 5,
+    isFeatured: false,
+    isBestseller: false,
+    isActive: true,
   },
   {
     id: 7,
     title: 'عایق رطوبتی نانو پلیمری دوجزئی استخر و بام',
+    slug: 'molino-nano-polymer-waterproofing',
     category: 'عایق و بتونه',
     categorySlug: 'insulation-putty',
+    subcategory: 'عایق رطوبتی',
     price: 1280000,
     oldPrice: 1450000,
     rating: 5,
@@ -224,13 +304,21 @@ export const PRODUCTS: Product[] = [
       { name: 'سفید بازتابنده گرما', hex: '#F6F6F4', ral: 'RAL 9010' },
       { name: 'طوسی سیمانی', hex: '#9CA3AF', ral: 'RAL 7004' },
     ],
+    tags: ['عایق استخری', 'نانوپلیمر', 'ضدآب'],
     inStock: true,
+    stockQty: 11,
+    lowStockThreshold: 4,
+    isFeatured: true,
+    isBestseller: false,
+    isActive: true,
   },
   {
     id: 8,
     title: 'تینر فوری ۲۰۰۰۰ تخصصی رزین و خودرویی',
+    slug: 'molino-thinner-20000',
     category: 'حلال‌ها و تینر',
     categorySlug: 'solvents-thinners',
+    subcategory: 'تینر فوری',
     price: 220000,
     rating: 5,
     reviewsCount: 28,
@@ -243,7 +331,13 @@ export const PRODUCTS: Product[] = [
     dryingTime: 'تبخیر کامل بدون مات‌کنندگی سطح',
     finishType: 'شفاف و با حلالیت سریع',
     colors: [{ name: 'فرمول استاندارد صنعتی', hex: '#CBD5E1' }],
+    tags: ['تینر', 'حلال صنعتی'],
     inStock: true,
+    stockQty: 26,
+    lowStockThreshold: 6,
+    isFeatured: false,
+    isBestseller: false,
+    isActive: true,
   },
 ];
 
