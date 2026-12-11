@@ -1,0 +1,172 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+   Molino Architectural Paint Gallery — Design Tokens (Light & Dark Modes)
+   60% Canvas · 30% Structural Surfaces · 10% Obsidian / Terracotta Accent
+   ============================================================================ */
+:root {
+  --canvas: #fafaf8;
+  --surface: #ffffff;
+  --pedestal: #f2f1ee;
+  --pedestal-hover: #e9e7e2;
+  --ink: #141413;
+  --ink-muted: #646460;
+  --hairline: rgba(20, 20, 19, 0.09);
+  --accent: #a63a2b;
+  --accent-soft: rgba(166, 58, 43, 0.08);
+  --cta-bg: #141413;
+  --cta-text: #fafaf8;
+}
+
+.dark {
+  --canvas: #101012;
+  --surface: #18181b;
+  --pedestal: #202024;
+  --pedestal-hover: #27272d;
+  --ink: #f4f4f2;
+  --ink-muted: #a1a1aa;
+  --hairline: rgba(255, 255, 255, 0.1);
+  --accent: #e06d5c;
+  --accent-soft: rgba(224, 109, 92, 0.14);
+  --cta-bg: #f4f4f2;
+  --cta-text: #101012;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.015em;
+    transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-mono-tech {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ============================================================================
+   WooCommerce / WordPress Compatibility Layer (Responsive to Light & Dark)
+   ============================================================================ */
+.woocommerce ul.products li.product,
+.wc-block-grid__product,
+.product-card {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.product-image-container {
+  aspect-ratio: 1 / 1.1;
+  background-color: var(--pedestal);
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.product-card:hover .product-image-container {
+  background-color: var(--pedestal-hover);
+}
+
+.product-card:hover .buy-btn {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.classic-home-menu {
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--surface);
+}
+
+.classic-home-menu ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.classic-home-menu li a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  font-size: 13px;
+  border-bottom: 1px solid var(--hairline);
+  transition: color 160ms ease, background-color 160ms ease, transform 160ms ease;
+}
+
+.classic-home-menu li:last-child a {
+  border-bottom: none;
+}
+
+.classic-home-menu li a:hover {
+  color: var(--ink);
+  background: var(--pedestal);
+}
+
+/* Minimal Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
